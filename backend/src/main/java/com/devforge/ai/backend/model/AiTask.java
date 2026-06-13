@@ -14,6 +14,7 @@ public class AiTask {
     private TaskStatus status;
     private String result;
     private String errorMessage;
+    private LocalDateTime startedAt;
 
     private final LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -34,7 +35,13 @@ public class AiTask {
         this.createdAt = now;
         this.updatedAt = now;
     }
-
+    
+    public void markRunning() {
+        this.status = TaskStatus.RUNNING;
+        this.startedAt = LocalDateTime.now();
+        this.updatedAt = this.startedAt;
+    }
+    
     public void assignToNode(String nodeId) {
         this.assignedNodeId = nodeId;
         this.status = TaskStatus.ASSIGNED;
@@ -103,4 +110,10 @@ public class AiTask {
     public LocalDateTime getCompletedAt() {
         return completedAt;
     }
+    
+    public LocalDateTime getStartedAt() {
+        return startedAt;
+    }
+
+
 }

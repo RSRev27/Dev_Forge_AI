@@ -17,6 +17,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.devforge.ai.backend.dto.TaskStartRequest;
+import com.devforge.ai.backend.exception.NodeUnavailableException;
+
 @Service
 public class TaskService {
 
@@ -38,6 +41,61 @@ public class TaskService {
         assignTaskIfPossible(task);
 
         return task;
+    }
+    
+    public Optional<AiTask> getNextAssignedTaskForNode(String nodeId) {
+        MachineNode node = nodeService.getNodeById(nodeId);
+
+        if (!isNodeOnline(node)) {
+            throw new NodeUnavailableException(nodeId);
+        }
+
+        return tasks.values()
+                .stream()
+                .filter(task -> task.getStatus() == TaskStatus.ASSIGNED)
+                .filter(task -> nodeId.equals(task.getAssignedNodeId()))
+                .min(Comparator.comparing(AiTask::getCreatedAt));
+    }
+    
+    public AiTask startTask(
+            String taskId,
+            TaskStartRequest request
+    ) {
+        AiTask task = getTaskById(taskId);
+        String nodeId = request.nodeId().trim();
+
+        MachineNode node = nodeService.getNodeById(nodeId);
+
+        if (!isNodeOnline(node)) {
+            throw new NodeUnavailableException(nodeId);
+        }
+
+        synchronized (task) {
+            if (!nodeId.equals(task.getAssignedNodeId())) {
+                throw new InvalidTaskStateException(
+                        "Task is not assigned to machine node: " + nodeId
+                );
+            }
+
+            if (task.getStatus() == TaskStatus.RUNNING) {
+                return task;
+            }
+
+            if (task.getStatus() != TaskStatus.ASSIGNED) {
+                throw new InvalidTaskStateException(
+                        "Task cannot be started because its current status is: "
+                                + task.getStatus()
+                );
+            }
+
+            task.markRunning();
+        }
+
+        return task;
+    }
+    
+    private boolean isNodeOnline(MachineNode node) {
+        return "ONLINE".equalsIgnoreCase(node.getStatus());
     }
 
     public List<AiTask> getAllTasks() {
@@ -140,12 +198,20 @@ public class TaskService {
                 );
     }
 
+	/*
+	 * private void verifyTaskCanBeUpdated(AiTask task) { if (task.getStatus() ==
+	 * TaskStatus.COMPLETED || task.getStatus() == TaskStatus.FAILED) {
+	 * 
+	 * throw new InvalidTaskStateException(
+	 * "Task has already finished with status: " + task.getStatus() ); } }
+	 */
+    
     private void verifyTaskCanBeUpdated(AiTask task) {
-        if (task.getStatus() == TaskStatus.COMPLETED ||
-                task.getStatus() == TaskStatus.FAILED) {
+        if (task.getStatus() != TaskStatus.ASSIGNED &&
+                task.getStatus() != TaskStatus.RUNNING) {
 
             throw new InvalidTaskStateException(
-                    "Task has already finished with status: "
+                    "Task cannot be completed or failed because its current status is: "
                             + task.getStatus()
             );
         }

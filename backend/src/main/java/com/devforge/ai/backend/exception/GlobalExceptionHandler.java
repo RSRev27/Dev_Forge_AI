@@ -29,6 +29,15 @@ public class GlobalExceptionHandler {
 	            .status(HttpStatus.CONFLICT)
 	            .body(Map.of("error", exception.getMessage()));
 	}
+	
+	@ExceptionHandler(NodeUnavailableException.class)
+	public ResponseEntity<Map<String, String>> handleNodeUnavailable(
+	        NodeUnavailableException exception
+	) {
+	    return ResponseEntity
+	            .status(HttpStatus.CONFLICT)
+	            .body(Map.of("error", exception.getMessage()));
+	}
 
     @ExceptionHandler(NodeNotFoundException.class)
     public ResponseEntity<Map<String, String>> handleNodeNotFound(

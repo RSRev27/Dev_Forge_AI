@@ -2,6 +2,7 @@ package com.devforge.ai.backend.controller;
 
 import com.devforge.ai.backend.dto.TaskCompletionRequest;
 import com.devforge.ai.backend.dto.TaskFailureRequest;
+import com.devforge.ai.backend.dto.TaskStartRequest;
 import com.devforge.ai.backend.dto.TaskSubmissionRequest;
 import com.devforge.ai.backend.model.AiTask;
 import com.devforge.ai.backend.service.TaskService;
@@ -43,6 +44,26 @@ public class TaskController {
     @GetMapping("/{id}")
     public ResponseEntity<AiTask> getTaskById(@PathVariable String id) {
         return ResponseEntity.ok(taskService.getTaskById(id));
+    }
+    
+    @GetMapping("/node/{nodeId}/next")
+    public ResponseEntity<AiTask> getNextAssignedTaskForNode(
+            @PathVariable String nodeId
+    ) {
+        return taskService
+                .getNextAssignedTaskForNode(nodeId)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @PostMapping("/{id}/start")
+    public ResponseEntity<AiTask> startTask(
+            @PathVariable String id,
+            @Valid @RequestBody TaskStartRequest request
+    ) {
+        return ResponseEntity.ok(
+                taskService.startTask(id, request)
+        );
     }
 
     @PostMapping("/{id}/complete")
