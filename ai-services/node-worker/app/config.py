@@ -5,8 +5,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     service_name: str = "devforge-node-worker"
-    node_name: str = "local-node"
+
     coordinator_url: str = "http://localhost:8080"
+
+    node_name: str = "local-windows-node"
+    node_host: str = "127.0.0.1"
+    node_port: int = 8001
+    cpu_cores: int = 8
+    ram_gb: int = 16
+    gpu: str = "GTX 1660 Ti"
+    vram_gb: int = 6
 
     model_config = SettingsConfigDict(
         env_file=".env",
