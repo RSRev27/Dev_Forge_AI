@@ -1,0 +1,394 @@
+import { useEffect, useState } from "react";
+import { nodeApi, taskApi } from "./api/api";
+import "./App.css";
+
+function App() {
+  const [nodes, setNodes] = useState([]);
+const [tasks, setTasks] = useState([]);
+const [message, setMessage] = useState("");
+const [taskResults, setTaskResults] = useState({});
+const [taskFailures, setTaskFailures] = useState({});
+const [taskNodeAssignments, setTaskNodeAssignments] = useState({});
+
+  const [nodeForm, setNodeForm] = useState({
+    name: "",
+    host: "localhost",
+    port: 8000,
+    cpuCores: 4,
+    ramGb: 16,
+    gpu: "GTX 1660 Ti",
+    vramGb: 6,
+  });
+
+  const [taskForm, setTaskForm] = useState({
+    prompt: "",
+    taskType: "CHAT",
+  });
+
+  useEffect(() => {
+    loadDashboard();
+  }, []);
+
+  async function loadDashboard() {
+    try {
+      const [nodeData, taskData] = await Promise.all([
+        nodeApi.getAll(),
+        taskApi.getAll(),
+      ]);
+
+      setNodes(nodeData);
+      setTasks(taskData);
+      setMessage("");
+    } catch (error) {
+      setMessage("Failed to load dashboard. Check if backend is running.");
+      console.error(error);
+    }
+  }
+
+  async function registerNode(event) {
+    event.preventDefault();
+
+    try {
+      await nodeApi.register({
+        ...nodeForm,
+        port: Number(nodeForm.port),
+        cpuCores: Number(nodeForm.cpuCores),
+        ramGb: Number(nodeForm.ramGb),
+        vramGb: Number(nodeForm.vramGb),
+      });
+
+      setMessage("Node registered successfully.");
+      setNodeForm({
+        name: "",
+        host: "localhost",
+        port: 8000,
+        cpuCores: 4,
+        ramGb: 16,
+        gpu: "GTX 1660 Ti",
+        vramGb: 6,
+      });
+
+      loadDashboard();
+    } catch (error) {
+      setMessage("Failed to register node.");
+      console.error(error);
+    }
+  }
+
+  async function createTask(event) {
+    event.preventDefault();
+
+    try {
+      await taskApi.create(taskForm);
+
+      setMessage("Task created successfully.");
+      setTaskForm({
+        prompt: "",
+        taskType: "CHAT",
+      });
+
+      loadDashboard();
+    } catch (error) {
+      setMessage("Failed to create task.");
+      console.error(error);
+    }
+  }
+
+  async function sendHeartbeat(id) {
+    try {
+      await nodeApi.heartbeat(id);
+      setMessage("Heartbeat sent.");
+      loadDashboard();
+    } catch (error) {
+      setMessage("Failed to send heartbeat.");
+      console.error(error);
+    }
+  }
+
+  async function deleteNode(id) {
+    try {
+      await nodeApi.delete(id);
+      setMessage("Node deleted.");
+      loadDashboard();
+    } catch (error) {
+      setMessage("Failed to delete node.");
+      console.error(error);
+    }
+  }
+
+  async function completeTask(id) {
+  try {
+    const result = taskResults[id] || "Task completed from dashboard.";
+
+    await taskApi.complete(id, result);
+
+    setMessage("Task marked as complete.");
+    setTaskResults({
+      ...taskResults,
+      [id]: "",
+    });
+
+    loadDashboard();
+  } catch (error) {
+    setMessage("Failed to complete task.");
+    console.error(error);
+  }
+}
+
+function findBestAvailableNode() {
+  const onlineNodes = nodes.filter((node) => node.status === "ONLINE");
+
+  if (onlineNodes.length === 0) {
+    return null;
+  }
+
+  return onlineNodes.reduce((bestNode, currentNode) => {
+    const bestNodeRunningTasks = tasks.filter(
+      (task) =>
+        task.status === "RUNNING" &&
+        task.assignedNodeId === bestNode.id
+    ).length;
+
+    const currentNodeRunningTasks = tasks.filter(
+      (task) =>
+        task.status === "RUNNING" &&
+        task.assignedNodeId === currentNode.id
+    ).length;
+
+    return currentNodeRunningTasks < bestNodeRunningTasks
+      ? currentNode
+      : bestNode;
+  });
+}
+
+function getNodeNameById(nodeId) {
+  if (!nodeId) {
+    return "Not assigned";
+  }
+
+  const node = nodes.find((node) => node.id === nodeId);
+  return node ? node.name : "Unknown node";
+}
+
+async function startTask(taskId) {
+  try {
+    const selectedNode = findBestAvailableNode();
+
+    if (!selectedNode) {
+      setMessage("No ONLINE node available. Register a node or send heartbeat first.");
+      return;
+    }
+
+    await taskApi.start(taskId, selectedNode.id);
+
+    setMessage(`Task started and assigned to ${selectedNode.name}.`);
+    loadDashboard();
+  } catch (error) {
+    setMessage("Failed to start task.");
+    console.error(error);
+  }
+}
+
+  async function failTask(id) {
+  try {
+    const reason = "Task failed from dashboard.";
+
+    await taskApi.fail(id, reason);
+
+    setMessage("Task marked as failed.");
+    loadDashboard();
+  } catch (error) {
+    setMessage("Failed to fail task.");
+    console.error(error);
+  }
+}
+
+  return (
+    <div className="app">
+      <header className="header">
+        <h1>Dev Forge AI</h1>
+        <p>Multi-machine AI task dashboard</p>
+      </header>
+
+      {message && <div className="message">{message}</div>}
+
+      <main className="grid">
+        <section className="card">
+          <h2>Register Machine Node</h2>
+
+          <form onSubmit={registerNode} className="form">
+            <input
+              placeholder="Node name"
+              value={nodeForm.name}
+              onChange={(e) =>
+                setNodeForm({ ...nodeForm, name: e.target.value })
+              }
+            />
+
+            <input
+              placeholder="Host"
+              value={nodeForm.host}
+              onChange={(e) =>
+                setNodeForm({ ...nodeForm, host: e.target.value })
+              }
+            />
+
+            <input
+              type="number"
+              placeholder="Port"
+              value={nodeForm.port}
+              onChange={(e) =>
+                setNodeForm({ ...nodeForm, port: e.target.value })
+              }
+            />
+
+            <input
+              type="number"
+              placeholder="CPU cores"
+              value={nodeForm.cpuCores}
+              onChange={(e) =>
+                setNodeForm({ ...nodeForm, cpuCores: e.target.value })
+              }
+            />
+
+            <input
+              type="number"
+              placeholder="RAM GB"
+              value={nodeForm.ramGb}
+              onChange={(e) =>
+                setNodeForm({ ...nodeForm, ramGb: e.target.value })
+              }
+            />
+
+            <input
+              placeholder="GPU"
+              value={nodeForm.gpu}
+              onChange={(e) =>
+                setNodeForm({ ...nodeForm, gpu: e.target.value })
+              }
+            />
+
+            <input
+              type="number"
+              placeholder="VRAM GB"
+              value={nodeForm.vramGb}
+              onChange={(e) =>
+                setNodeForm({ ...nodeForm, vramGb: e.target.value })
+              }
+            />
+
+            <button type="submit">Register Node</button>
+          </form>
+        </section>
+
+        <section className="card">
+          <h2>Create AI Task</h2>
+
+          <form onSubmit={createTask} className="form">
+            <textarea
+              placeholder="Enter AI prompt"
+              value={taskForm.prompt}
+              onChange={(e) =>
+                setTaskForm({ ...taskForm, prompt: e.target.value })
+              }
+            />
+
+            <select
+              value={taskForm.taskType}
+              onChange={(e) =>
+                setTaskForm({ ...taskForm, taskType: e.target.value })
+              }
+            >
+              <option value="CHAT">CHAT</option>
+              <option value="CODE">CODE</option>
+              <option value="SUMMARY">SUMMARY</option>
+            </select>
+
+            <button type="submit">Create Task</button>
+          </form>
+        </section>
+
+        <section className="card wide">
+          <h2>Machine Nodes</h2>
+
+          <button onClick={loadDashboard}>Refresh</button>
+
+          <div className="list">
+            {nodes.length === 0 && <p>No nodes registered.</p>}
+
+            {nodes.map((node) => (
+              <div key={node.id} className="list-item">
+                <div>
+                  <h3>{node.name}</h3>
+                  <p>
+                    {node.host}:{node.port}
+                  </p>
+                  <p>
+                    CPU: {node.cpuCores} cores | RAM: {node.ramGb} GB | GPU:{" "}
+                    {node.gpu || "N/A"} | VRAM: {node.vramGb} GB
+                  </p>
+                  <p>Status: {node.status}</p>
+                </div>
+
+                <div className="actions">
+                  <button onClick={() => sendHeartbeat(node.id)}>
+                    Heartbeat
+                  </button>
+                  <button onClick={() => deleteNode(node.id)}>Delete</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="card wide">
+          <h2>Tasks</h2>
+
+          <div className="list">
+            {tasks.length === 0 && <p>No tasks created.</p>}
+
+            {tasks.map((task) => (
+              <div key={task.id} className="list-item">
+                <div>
+  <h3>{task.taskType}</h3>
+  <p>{task.prompt}</p>
+  <p>Status: {task.status}</p>
+  <p>Assigned Node: {getNodeNameById(task.nodeId)}</p>
+</div>
+
+                <div className="task-complete-box">
+  <textarea
+    placeholder="Enter task result before completing"
+    value={taskResults[task.id] || ""}
+    onChange={(e) =>
+      setTaskResults({
+        ...taskResults,
+        [task.id]: e.target.value,
+      })
+    }
+  />
+
+  <div className="actions">
+    <button onClick={() => startTask(task.id)}>
+  Start
+</button>
+
+    <button onClick={() => completeTask(task.id)}>
+      Complete
+    </button>
+
+    <button onClick={() => failTask(task.id)}>
+      Fail
+    </button>
+  </div>
+</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+export default App;

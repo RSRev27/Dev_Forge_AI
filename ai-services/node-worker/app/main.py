@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+from time import perf_counter
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -7,7 +8,12 @@ from pydantic import BaseModel
 from app.ai_engine import AiEngine
 from app.config import get_settings
 from app.coordinator_client import CoordinatorClient, CoordinatorClientError
-from app.models import MachineNode, NodeRegistrationRequest, RunOnceResponse
+from app.models import (
+    MachineNode,
+    NodeRegistrationRequest,
+    RunOnceResponse,
+    WorkerExecutionRecord,
+)
 
 settings = get_settings()
 
@@ -22,6 +28,8 @@ worker_loop_node_id: str | None = None
 worker_last_status: str | None = None
 worker_last_message: str | None = None
 worker_last_task_id: str | None = None
+
+worker_execution_history: list[WorkerExecutionRecord] = []
 
 
 class HealthResponse(BaseModel):
@@ -115,20 +123,63 @@ async def process_one_task_for_node(node_id: str) -> RunOnceResponse:
     else:
         task_to_complete = next_task
 
-    ai_engine = AiEngine(settings)
-    result = await ai_engine.generate_response(task_to_complete)
+    started_at = datetime.now(timezone.utc)
+    timer_start = perf_counter()
 
-    completed_task = await client.complete_task(
-        task_to_complete.id,
-        result,
-    )
+    try:
+        ai_engine = AiEngine(settings)
+        result = await ai_engine.generate_response(task_to_complete)
 
-    return RunOnceResponse(
-        status="COMPLETED",
-        message="Task started and completed by Python worker.",
-        taskId=completed_task.id,
-        taskStatus=completed_task.status,
-    )
+        completed_task = await client.complete_task(
+            task_to_complete.id,
+            result,
+        )
+
+        completed_at = datetime.now(timezone.utc)
+        duration_ms = int((perf_counter() - timer_start) * 1000)
+
+        worker_execution_history.append(
+            WorkerExecutionRecord(
+                taskId=completed_task.id,
+                nodeId=node_id,
+                prompt=task_to_complete.prompt,
+                taskType=task_to_complete.taskType,
+                status=completed_task.status,
+                startedAt=started_at.isoformat(),
+                completedAt=completed_at.isoformat(),
+                durationMs=duration_ms,
+                resultPreview=result[:250],
+                errorMessage=None,
+            )
+        )
+
+        return RunOnceResponse(
+            status="COMPLETED",
+            message="Task started and completed by Python worker.",
+            taskId=completed_task.id,
+            taskStatus=completed_task.status,
+        )
+
+    except Exception as error:
+        completed_at = datetime.now(timezone.utc)
+        duration_ms = int((perf_counter() - timer_start) * 1000)
+
+        worker_execution_history.append(
+            WorkerExecutionRecord(
+                taskId=task_to_complete.id,
+                nodeId=node_id,
+                prompt=task_to_complete.prompt,
+                taskType=task_to_complete.taskType,
+                status="FAILED",
+                startedAt=started_at.isoformat(),
+                completedAt=completed_at.isoformat(),
+                durationMs=duration_ms,
+                resultPreview=None,
+                errorMessage=str(error),
+            )
+        )
+
+        raise
 
 
 @app.post("/worker/run-once/{node_id}", response_model=RunOnceResponse)
@@ -158,7 +209,7 @@ async def auto_worker_loop(node_id: str) -> None:
                 worker_last_message = result.message
                 worker_last_task_id = result.taskId
 
-            except CoordinatorClientError as error:
+            except Exception as error:
                 worker_last_status = "ERROR"
                 worker_last_message = str(error)
                 worker_last_task_id = None
@@ -248,3 +299,14 @@ def get_worker_status() -> WorkerAutoStatusResponse:
         lastMessage=worker_last_message,
         lastTaskId=worker_last_task_id,
     )
+
+
+@app.get("/worker/executions", response_model=list[WorkerExecutionRecord])
+def get_worker_executions() -> list[WorkerExecutionRecord]:
+    return worker_execution_history[-50:]
+
+
+@app.delete("/worker/executions")
+def clear_worker_executions() -> dict[str, str]:
+    worker_execution_history.clear()
+    return {"message": "Worker execution history cleared."}

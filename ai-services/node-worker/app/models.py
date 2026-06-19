@@ -43,3 +43,15 @@ class RunOnceResponse(BaseModel):
     message: str
     taskId: str | None = None
     taskStatus: str | None = None
+    
+class WorkerExecutionRecord(BaseModel):
+    taskId: str
+    nodeId: str
+    prompt: str | None = None
+    taskType: str | None = None
+    status: str
+    startedAt: str
+    completedAt: str | None = None
+    durationMs: int | None = None
+    resultPreview: str | None = None
+    errorMessage: str | None = None
