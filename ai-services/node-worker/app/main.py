@@ -115,7 +115,7 @@ async def process_one_task_for_node(node_id: str) -> RunOnceResponse:
     else:
         task_to_complete = next_task
 
-    ai_engine = AiEngine()
+    ai_engine = AiEngine(settings)
     result = await ai_engine.generate_response(task_to_complete)
 
     completed_task = await client.complete_task(

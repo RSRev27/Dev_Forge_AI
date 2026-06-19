@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     vram_gb: int = 6
     
     poll_interval_seconds: int = 10
+    
+    
+    llm_provider: str = "rule_based"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "tinyllama"
+    ollama_timeout_seconds: int = 60
 
     model_config = SettingsConfigDict(
         env_file=".env",
