@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     ram_gb: int = 16
     gpu: str = "GTX 1660 Ti"
     vram_gb: int = 6
+    
+    poll_interval_seconds: int = 10
 
     model_config = SettingsConfigDict(
         env_file=".env",
