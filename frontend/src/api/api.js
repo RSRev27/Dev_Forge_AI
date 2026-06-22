@@ -66,11 +66,11 @@ export const taskApi = {
       }),
     }),
 
-  fail: (id, reason) =>
+  fail: (id, errorMessage) =>
   request(`/api/tasks/${id}/fail`, {
     method: "POST",
     body: JSON.stringify({
-      errorMessage: reason,
+      errorMessage: errorMessage,
     }),
   }),
 };

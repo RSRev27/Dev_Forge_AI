@@ -157,3 +157,8 @@ button:hover {
 .task-complete-box textarea {
   min-height: 70px;
 }
+
+button:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}

@@ -1,5 +1,7 @@
 package com.devforge.ai.backend.service;
 
+import com.devforge.ai.backend.client.AiWorkerClient;
+import com.devforge.ai.backend.client.AiWorkerClient.AiWorkerResponse;
 import com.devforge.ai.backend.dto.TaskCompletionRequest;
 import com.devforge.ai.backend.dto.TaskFailureRequest;
 import com.devforge.ai.backend.dto.TaskSubmissionRequest;
@@ -7,9 +9,11 @@ import com.devforge.ai.backend.exception.InvalidTaskStateException;
 import com.devforge.ai.backend.exception.TaskNotFoundException;
 import com.devforge.ai.backend.model.AiTask;
 import com.devforge.ai.backend.model.MachineNode;
+import com.devforge.ai.backend.model.NodeStatus;
 import com.devforge.ai.backend.model.TaskStatus;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -17,17 +21,19 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-import com.devforge.ai.backend.dto.TaskStartRequest;
 import com.devforge.ai.backend.exception.NodeUnavailableException;
+
 
 @Service
 public class TaskService {
 
     private final Map<String, AiTask> tasks = new ConcurrentHashMap<>();
     private final NodeService nodeService;
+    private final AiWorkerClient aiWorkerClient;
 
-    public TaskService(NodeService nodeService) {
+    public TaskService(NodeService nodeService, AiWorkerClient aiWorkerClient) {
         this.nodeService = nodeService;
+        this.aiWorkerClient = aiWorkerClient;
     }
 
     public AiTask submitTask(TaskSubmissionRequest request) {
@@ -57,41 +63,46 @@ public class TaskService {
                 .min(Comparator.comparing(AiTask::getCreatedAt));
     }
     
-    public AiTask startTask(
-            String taskId,
-            TaskStartRequest request
-    ) {
+    public AiTask startTask(String taskId, String nodeId) {
         AiTask task = getTaskById(taskId);
-        String nodeId = request.nodeId().trim();
-
         MachineNode node = nodeService.getNodeById(nodeId);
 
-        if (!isNodeOnline(node)) {
-            throw new NodeUnavailableException(nodeId);
+        if (node == null) {
+            throw new IllegalArgumentException("Node not found with id: " + nodeId);
         }
 
-        synchronized (task) {
-            if (!nodeId.equals(task.getAssignedNodeId())) {
-                throw new InvalidTaskStateException(
-                        "Task is not assigned to machine node: " + nodeId
-                );
-            }
-
-            if (task.getStatus() == TaskStatus.RUNNING) {
-                return task;
-            }
-
-            if (task.getStatus() != TaskStatus.ASSIGNED) {
-                throw new InvalidTaskStateException(
-                        "Task cannot be started because its current status is: "
-                                + task.getStatus()
-                );
-            }
-
-            task.markRunning();
+        if (node.getStatus() != NodeStatus.ONLINE.toString()) {
+            throw new IllegalStateException("Selected node is not ONLINE.");
         }
 
-        return task;
+        if (task.getStatus() != TaskStatus.QUEUED) {
+            throw new IllegalStateException("Only QUEUED tasks can be started.");
+        }
+
+        task.setAssignedNodeId(node.getId());
+        task.setStatus(TaskStatus.RUNNING);
+        task.setStartedAt(LocalDateTime.now());
+
+        tasks.put(task.getId(), task);
+
+        try {
+            AiWorkerResponse response = aiWorkerClient.processTask(node, task);
+
+            task.setResult(response.result());
+            task.setStatus(TaskStatus.COMPLETED);
+            task.setCompletedAt(LocalDateTime.now());
+
+            tasks.put(task.getId(), task);
+            return task;
+
+        } catch (Exception ex) {
+            task.setStatus(TaskStatus.FAILED);
+            task.setErrorMessage("AI worker failed: " + ex.getMessage());
+            task.setCompletedAt(LocalDateTime.now());
+
+            tasks.put(task.getId(), task);
+            return task;
+        }
     }
     
     private boolean isNodeOnline(MachineNode node) {

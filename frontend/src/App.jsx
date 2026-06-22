@@ -369,18 +369,27 @@ async function startTask(taskId) {
   />
 
   <div className="actions">
-    <button onClick={() => startTask(task.id)}>
-  Start
-</button>
+  <button
+    onClick={() => startTask(task.id)}
+    disabled={task.status !== "QUEUED"}
+  >
+    Run AI Worker
+  </button>
 
-    <button onClick={() => completeTask(task.id)}>
-      Complete
-    </button>
+  <button
+    onClick={() => completeTask(task.id)}
+    disabled={task.status === "COMPLETED" || task.status === "FAILED"}
+  >
+    Complete
+  </button>
 
-    <button onClick={() => failTask(task.id)}>
-      Fail
-    </button>
-  </div>
+  <button
+    onClick={() => failTask(task.id)}
+    disabled={task.status === "COMPLETED" || task.status === "FAILED"}
+  >
+    Fail
+  </button>
+</div>
 </div>
               </div>
             ))}

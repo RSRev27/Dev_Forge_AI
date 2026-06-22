@@ -59,11 +59,10 @@ public class TaskController {
     @PostMapping("/{id}/start")
     public ResponseEntity<AiTask> startTask(
             @PathVariable String id,
-            @Valid @RequestBody TaskStartRequest request
+            @RequestBody TaskStartRequest request
     ) {
-        return ResponseEntity.ok(
-                taskService.startTask(id, request)
-        );
+        AiTask startedTask = taskService.startTask(id, request.nodeId());
+        return ResponseEntity.ok(startedTask);
     }
 
     @PostMapping("/{id}/complete")
@@ -81,4 +80,15 @@ public class TaskController {
     ) {
         return ResponseEntity.ok(taskService.failTask(id, request));
     }
+    
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<String> handleIllegalState(IllegalStateException ex) {
+        return ResponseEntity.badRequest().body(ex.getMessage());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<String> handleIllegalArgument(IllegalArgumentException ex) {
+        return ResponseEntity.badRequest().body(ex.getMessage());
+    }
+    
 }
