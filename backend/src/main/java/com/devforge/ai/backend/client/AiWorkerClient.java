@@ -11,17 +11,17 @@ public class AiWorkerClient {
     private final RestClient restClient = RestClient.create();
 
     public AiWorkerResponse processTask(MachineNode node, AiTask task) {
-        String url = "http://" + node.getHost() + ":" + node.getPort() + "/api/ai/process";
+    	String url = "http://" + node.getHost() + ":" + node.getPort()
+        + "/worker/run-once/" + node.getId();
 
-        AiWorkerRequest request = new AiWorkerRequest(
-                task.getId(),
-                task.getPrompt(),
-                task.getTaskType()
-        );
+		/*
+		 * AiWorkerRequest request = new AiWorkerRequest( task.getId(),
+		 * task.getPrompt(), task.getTaskType() );
+		 */
 
         return restClient.post()
                 .uri(url)
-                .body(request)
+                //.body(request)
                 .retrieve()
                 .body(AiWorkerResponse.class);
     }
