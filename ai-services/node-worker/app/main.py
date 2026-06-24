@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from time import perf_counter
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.ai_engine import AiEngine
@@ -22,9 +23,19 @@ app = FastAPI(
     version="0.3.0",
 )
 
-worker_loop_task: asyncio.Task | None = None
-worker_loop_running: bool = False
-worker_loop_node_id: str | None = None
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+worker_loop_tasks: dict[str, asyncio.Task] = {}
+worker_loop_running: dict[str, bool] = {}
 worker_last_status: str | None = None
 worker_last_message: str | None = None
 worker_last_task_id: str | None = None
@@ -191,7 +202,6 @@ async def run_one_task(node_id: str) -> RunOnceResponse:
 
 
 async def auto_worker_loop(node_id: str) -> None:
-    global worker_loop_running
     global worker_last_status
     global worker_last_message
     global worker_last_task_id
@@ -199,7 +209,7 @@ async def auto_worker_loop(node_id: str) -> None:
     client = CoordinatorClient(settings)
 
     try:
-        while worker_loop_running:
+        while worker_loop_running.get(node_id, False):
             try:
                 await client.send_heartbeat(node_id)
 
@@ -218,34 +228,32 @@ async def auto_worker_loop(node_id: str) -> None:
 
     except asyncio.CancelledError:
         worker_last_status = "STOPPED"
-        worker_last_message = "Auto worker loop stopped."
+        worker_last_message = f"Auto worker loop stopped for node {node_id}."
         raise
 
 
 @app.post("/worker/start-auto/{node_id}", response_model=WorkerAutoStatusResponse)
 async def start_auto_worker(node_id: str) -> WorkerAutoStatusResponse:
-    global worker_loop_task
-    global worker_loop_running
-    global worker_loop_node_id
     global worker_last_status
     global worker_last_message
 
-    if worker_loop_task is not None and not worker_loop_task.done():
+    existing_task = worker_loop_tasks.get(node_id)
+
+    if existing_task is not None and not existing_task.done():
         return WorkerAutoStatusResponse(
             running=True,
-            nodeId=worker_loop_node_id,
+            nodeId=node_id,
             pollIntervalSeconds=settings.poll_interval_seconds,
             lastStatus=worker_last_status,
-            lastMessage="Auto worker is already running.",
+            lastMessage="Auto worker is already running for this node.",
             lastTaskId=worker_last_task_id,
         )
 
-    worker_loop_node_id = node_id
-    worker_loop_running = True
+    worker_loop_running[node_id] = True
     worker_last_status = "STARTED"
-    worker_last_message = "Auto worker loop started."
+    worker_last_message = f"Auto worker loop started for node {node_id}."
 
-    worker_loop_task = asyncio.create_task(auto_worker_loop(node_id))
+    worker_loop_tasks[node_id] = asyncio.create_task(auto_worker_loop(node_id))
 
     return WorkerAutoStatusResponse(
         running=True,
@@ -257,29 +265,31 @@ async def start_auto_worker(node_id: str) -> WorkerAutoStatusResponse:
     )
 
 
-@app.post("/worker/stop-auto", response_model=WorkerAutoStatusResponse)
-async def stop_auto_worker() -> WorkerAutoStatusResponse:
-    global worker_loop_task
-    global worker_loop_running
+@app.post("/worker/stop-auto/{node_id}", response_model=WorkerAutoStatusResponse)
+async def stop_auto_worker(node_id: str) -> WorkerAutoStatusResponse:
     global worker_last_status
     global worker_last_message
 
-    worker_loop_running = False
+    worker_loop_running[node_id] = False
 
-    if worker_loop_task is not None and not worker_loop_task.done():
-        worker_loop_task.cancel()
+    task = worker_loop_tasks.get(node_id)
+
+    if task is not None and not task.done():
+        task.cancel()
 
         try:
-            await worker_loop_task
+            await task
         except asyncio.CancelledError:
             pass
 
+    worker_loop_tasks.pop(node_id, None)
+
     worker_last_status = "STOPPED"
-    worker_last_message = "Auto worker loop stopped."
+    worker_last_message = f"Auto worker loop stopped for node {node_id}."
 
     return WorkerAutoStatusResponse(
         running=False,
-        nodeId=worker_loop_node_id,
+        nodeId=node_id,
         pollIntervalSeconds=settings.poll_interval_seconds,
         lastStatus=worker_last_status,
         lastMessage=worker_last_message,
@@ -287,13 +297,14 @@ async def stop_auto_worker() -> WorkerAutoStatusResponse:
     )
 
 
-@app.get("/worker/status", response_model=WorkerAutoStatusResponse)
-def get_worker_status() -> WorkerAutoStatusResponse:
-    is_running = worker_loop_task is not None and not worker_loop_task.done()
+@app.get("/worker/status/{node_id}", response_model=WorkerAutoStatusResponse)
+def get_worker_status(node_id: str) -> WorkerAutoStatusResponse:
+    task = worker_loop_tasks.get(node_id)
+    is_running = task is not None and not task.done()
 
     return WorkerAutoStatusResponse(
         running=is_running,
-        nodeId=worker_loop_node_id,
+        nodeId=node_id,
         pollIntervalSeconds=settings.poll_interval_seconds,
         lastStatus=worker_last_status,
         lastMessage=worker_last_message,

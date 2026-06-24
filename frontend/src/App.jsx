@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { nodeApi, taskApi } from "./api/api";
 import "./App.css";
+import { workerApi } from "./api/workerApi";
 
 function App() {
   const [nodes, setNodes] = useState([]);
@@ -9,6 +10,8 @@ const [message, setMessage] = useState("");
 const [taskResults, setTaskResults] = useState({});
 const [taskFailures, setTaskFailures] = useState({});
 const [taskNodeAssignments, setTaskNodeAssignments] = useState({});
+const [workerStatus, setWorkerStatus] = useState(null);
+const [workerHistory, setWorkerHistory] = useState([]);
 
   const [nodeForm, setNodeForm] = useState({
     name: "",
@@ -26,8 +29,14 @@ const [taskNodeAssignments, setTaskNodeAssignments] = useState({});
   });
 
   useEffect(() => {
-    loadDashboard();
-  }, []);
+  loadDashboard();
+
+  const interval = setInterval(() => {
+    loadWorkerHistory();
+  }, 5000);
+
+  return () => clearInterval(interval);
+}, []);
 
   async function loadDashboard() {
     try {
@@ -203,6 +212,54 @@ async function startTask(taskId) {
   }
 }
 
+async function startAutoWorker(nodeId) {
+  try {
+    await workerApi.startAuto(nodeId);
+
+    setMessage("Auto worker started.");
+
+    loadWorkerStatus(nodeId);
+  } catch (error) {
+    setMessage("Failed to start auto worker.");
+    console.error(error);
+  }
+}
+
+async function stopAutoWorker(nodeId) {
+  try {
+    await workerApi.stopAuto(nodeId);
+
+    setMessage("Auto worker stopped.");
+
+    loadWorkerStatus(nodeId);
+  } catch (error) {
+    setMessage("Failed to stop auto worker.");
+    console.error(error);
+  }
+}
+
+async function loadWorkerStatus(nodeId) {
+  try {
+    const data = await workerApi.getStatus(nodeId);
+
+    setWorkerStatus(data);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+async function loadWorkerHistory() {
+  try {
+    const data = await workerApi.getHistory();
+
+    setWorkerHistory(data);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+
+
   return (
     <div className="app">
       <header className="header">
@@ -340,6 +397,68 @@ async function startTask(taskId) {
             ))}
           </div>
         </section>
+
+        <section className="card">
+  <h2>Worker Controls</h2>
+
+  {nodes.map((node) => (
+    <div key={node.id} className="list-item">
+      <div>
+        <h3>{node.name}</h3>
+        <p>Status: {node.status}</p>
+      </div>
+
+      <div className="actions">
+        <button
+          onClick={() => startAutoWorker(node.id)}
+        >
+          Start Auto Worker
+        </button>
+
+        <button
+          onClick={() => stopAutoWorker(node.id)}
+        >
+          Stop Auto Worker
+        </button>
+
+        <button
+          onClick={() => loadWorkerStatus(node.id)}
+        >
+          Refresh Status
+        </button>
+      </div>
+    </div>
+  ))}
+</section>
+
+<section className="card">
+  <h2>Worker Status</h2>
+
+  <pre>
+    {workerStatus
+      ? JSON.stringify(workerStatus, null, 2)
+      : "No status loaded"}
+  </pre>
+</section>
+
+<section className="card">
+  <h2>Worker Execution History</h2>
+
+  {workerHistory.map((record) => (
+    <div
+      key={`${record.taskId}-${record.completedAt}`}
+      className="list-item"
+    >
+      <div>
+        <p>Task: {record.taskId}</p>
+        <p>Node: {record.nodeId}</p>
+        <p>Status: {record.status}</p>
+        <p>Duration: {record.durationMs} ms</p>
+        <p>Completed: {record.completedAt}</p>
+      </div>
+    </div>
+  ))}
+</section>
 
         <section className="card wide">
           <h2>Tasks</h2>
