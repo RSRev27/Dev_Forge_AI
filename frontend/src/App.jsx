@@ -30,6 +30,7 @@ function App() {
     loadDashboard();
 
     const interval = setInterval(() => {
+      loadDashboard();
       loadWorkerHistory();
     }, 5000);
 
@@ -173,6 +174,72 @@ function App() {
 
     const node = nodes.find((node) => node.id === nodeId);
     return node ? node.name : "Unknown node";
+  }
+
+  function getTaskName(task) {
+    if (!task) {
+      return "Unknown task";
+    }
+
+    const promptPreview = task.prompt?.trim();
+
+    if (!promptPreview) {
+      return `${task.taskType || "AI"} task`;
+    }
+
+    return promptPreview.length > 54
+      ? `${promptPreview.slice(0, 54)}...`
+      : promptPreview;
+  }
+
+  function getTaskNameById(taskId) {
+    const task = tasks.find((task) => task.id === taskId);
+    return getTaskName(task);
+  }
+
+  function getNodeNameForTask(task) {
+    return getNodeNameById(task.assignedNodeId || task.preferredNodeId);
+  }
+
+  function formatDateTime(value) {
+    if (!value) {
+      return "Not available";
+    }
+
+    return new Date(value).toLocaleString();
+  }
+
+  function replaceKnownIds(text) {
+    if (!text) {
+      return "Not available";
+    }
+
+    let readableText = text;
+
+    nodes.forEach((node) => {
+      readableText = readableText.replaceAll(node.id, node.name);
+    });
+
+    tasks.forEach((task) => {
+      readableText = readableText.replaceAll(task.id, getTaskName(task));
+    });
+
+    return readableText;
+  }
+
+  function getWorkerStatusRows() {
+    if (!workerStatus) {
+      return [];
+    }
+
+    return [
+      ["Worker", workerStatus.running ? "Running" : "Stopped"],
+      ["Node", getNodeNameById(workerStatus.nodeId)],
+      ["Poll interval", `${workerStatus.pollIntervalSeconds} seconds`],
+      ["Last status", workerStatus.lastStatus || "Not available"],
+      ["Last task", workerStatus.lastTaskId ? getTaskNameById(workerStatus.lastTaskId) : "Not available"],
+      ["Last message", replaceKnownIds(workerStatus.lastMessage)],
+    ];
   }
 
   async function startTask(taskId) {
@@ -472,7 +539,18 @@ function App() {
             </div>
           </div>
 
-          <pre>{workerStatus ? JSON.stringify(workerStatus, null, 2) : "No status loaded"}</pre>
+          {workerStatus ? (
+            <div className="status-panel">
+              {getWorkerStatusRows().map(([label, value]) => (
+                <div key={label} className="status-row">
+                  <span>{label}</span>
+                  <strong>{value}</strong>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="empty-state">No status loaded</p>
+          )}
         </section>
 
         <section className="card">
@@ -490,12 +568,25 @@ function App() {
               <div key={`${record.taskId}-${record.completedAt}`} className="list-item compact">
                 <div>
                   <div className="item-title">
-                    <h3>Task {record.taskId}</h3>
+                    <h3>{record.prompt ? getTaskName(record) : getTaskNameById(record.taskId)}</h3>
                     <span className={`badge ${record.status.toLowerCase()}`}>{record.status}</span>
                   </div>
-                  <p className="metadata">Node: {record.nodeId}</p>
+                  <p className="metadata">Type: {record.taskType || "AI"}</p>
+                  <p className="metadata">Node: {getNodeNameById(record.nodeId)}</p>
                   <p className="metadata">Duration: {record.durationMs} ms</p>
-                  <p className="muted">Completed: {record.completedAt}</p>
+                  <p className="muted">Completed: {formatDateTime(record.completedAt)}</p>
+                  {record.resultPreview && (
+                    <div className="result-panel compact-result">
+                      <span>AI response preview</span>
+                      <p>{record.resultPreview}</p>
+                    </div>
+                  )}
+                  {record.errorMessage && (
+                    <div className="result-panel error-result">
+                      <span>Error</span>
+                      <p>{replaceKnownIds(record.errorMessage)}</p>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -517,11 +608,24 @@ function App() {
               <div key={task.id} className="list-item">
                 <div>
                   <div className="item-title">
-                    <h3>{task.taskType}</h3>
+                    <h3>{getTaskName(task)}</h3>
                     <span className={`badge ${task.status.toLowerCase()}`}>{task.status}</span>
                   </div>
+                  <p className="metadata">Type: {task.taskType}</p>
                   <p>{task.prompt}</p>
-                  <p className="metadata">Assigned Node: {getNodeNameById(task.nodeId)}</p>
+                  <p className="metadata">Assigned Node: {getNodeNameForTask(task)}</p>
+                  {task.result && (
+                    <div className="result-panel">
+                      <span>AI response</span>
+                      <p>{task.result}</p>
+                    </div>
+                  )}
+                  {task.errorMessage && (
+                    <div className="result-panel error-result">
+                      <span>Error</span>
+                      <p>{replaceKnownIds(task.errorMessage)}</p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="task-complete-box">
