@@ -12,6 +12,7 @@ import com.devforge.ai.backend.model.ConversationMode;
 import com.devforge.ai.backend.model.TaskStatus;
 import com.devforge.ai.backend.model.WorkerNode;
 import com.devforge.ai.backend.model.WorkerStatus;
+import com.devforge.ai.backend.repository.TaskDatabaseRepository;
 import org.springframework.stereotype.Service;
 
 import java.util.Comparator;
@@ -27,9 +28,14 @@ public class TaskService {
 
     private final Map<String, AiTask> tasks = new ConcurrentHashMap<>();
     private final NodeService nodeService;
+    private final TaskDatabaseRepository taskDatabaseRepository;
 
-    public TaskService(NodeService nodeService) {
+    public TaskService(
+            NodeService nodeService,
+            TaskDatabaseRepository taskDatabaseRepository
+    ) {
         this.nodeService = nodeService;
+        this.taskDatabaseRepository = taskDatabaseRepository;
     }
 
     public AiTask submitTask(TaskSubmissionRequest request) {
@@ -49,7 +55,7 @@ public class TaskService {
                 conversationMode
         );
 
-        tasks.put(task.getId(), task);
+        saveTask(task);
 
         return task;
     }
@@ -57,13 +63,18 @@ public class TaskService {
     public List<AiTask> getAllTasks() {
         requeueUnavailableWorkerTasks();
 
-        return tasks.values()
+        return getStoredTasks()
                 .stream()
                 .sorted(Comparator.comparing(AiTask::getCreatedAt).reversed())
                 .toList();
     }
 
     public AiTask getTaskById(String id) {
+        if (isDatabaseEnabled()) {
+            return taskDatabaseRepository.findById(id)
+                    .orElseThrow(() -> new TaskNotFoundException(id));
+        }
+
         AiTask task = tasks.get(id);
 
         if (task == null) {
@@ -80,7 +91,7 @@ public class TaskService {
             throw new NodeUnavailableException(nodeId);
         }
 
-        Optional<AiTask> assignedTask = tasks.values()
+        Optional<AiTask> assignedTask = getStoredTasks()
                 .stream()
                 .filter(task -> task.getStatus() == TaskStatus.ASSIGNED || task.getStatus() == TaskStatus.RUNNING)
                 .filter(task -> nodeId.equals(task.getAssignedWorkerId()))
@@ -120,6 +131,7 @@ public class TaskService {
 
             task.setAssignedWorkerId(nodeId);
             task.markRunning();
+            saveTask(task);
         }
 
         syncWorkerLoad(nodeId);
@@ -134,6 +146,7 @@ public class TaskService {
         synchronized (task) {
             verifyTaskCanBeUpdated(task);
             task.markCompleted(request.result().trim());
+            saveTask(task);
         }
 
         syncWorkerLoad(assignedWorkerId);
@@ -149,6 +162,7 @@ public class TaskService {
         synchronized (task) {
             verifyTaskCanBeUpdated(task);
             task.markFailed(request.errorMessage().trim());
+            saveTask(task);
         }
 
         syncWorkerLoad(assignedWorkerId);
@@ -172,7 +186,7 @@ public class TaskService {
             return Optional.empty();
         }
 
-        Optional<AiTask> selectedTask = tasks.values()
+        Optional<AiTask> selectedTask = getStoredTasks()
                 .stream()
                 .filter(task -> task.getStatus() == TaskStatus.QUEUED)
                 .filter(task -> isTaskSuitableForWorker(task, worker))
@@ -191,6 +205,7 @@ public class TaskService {
             }
 
             task.assignToWorker(workerId);
+            saveTask(task);
         }
 
         syncWorkerLoad(workerId);
@@ -224,6 +239,7 @@ public class TaskService {
             }
 
             task.markRunning();
+            saveTask(task);
         }
 
         syncWorkerLoad(workerId);
@@ -240,7 +256,7 @@ public class TaskService {
     }
 
     public void requeueUnavailableWorkerTasks() {
-        tasks.values()
+        getStoredTasks()
                 .stream()
                 .filter(task -> task.getStatus() == TaskStatus.ASSIGNED || task.getStatus() == TaskStatus.RUNNING)
                 .map(AiTask::getAssignedWorkerId)
@@ -254,14 +270,17 @@ public class TaskService {
     }
 
     private void requeueTasksForWorker(String workerId) {
-        tasks.values()
+        getStoredTasks()
                 .stream()
                 .filter(task -> task.getStatus() == TaskStatus.ASSIGNED || task.getStatus() == TaskStatus.RUNNING)
-                .filter(task -> workerId != null && workerId.equals(task.getAssignedWorkerId()))
+                .filter(task -> workerId == null
+                        ? task.getAssignedWorkerId() == null
+                        : workerId.equals(task.getAssignedWorkerId()))
                 .forEach(task -> {
                     synchronized (task) {
                         if (task.getStatus() == TaskStatus.ASSIGNED || task.getStatus() == TaskStatus.RUNNING) {
                             task.requeue();
+                            saveTask(task);
                         }
                     }
                 });
@@ -340,7 +359,7 @@ public class TaskService {
     }
 
     private long countActiveTasksForWorker(String workerId) {
-        return tasks.values()
+        return getStoredTasks()
                 .stream()
                 .filter(task -> task.getStatus() == TaskStatus.ASSIGNED || task.getStatus() == TaskStatus.RUNNING)
                 .filter(task -> workerId.equals(task.getAssignedWorkerId()))
@@ -413,5 +432,28 @@ public class TaskService {
         } catch (NodeNotFoundException exception) {
             return null;
         }
+    }
+
+    private void saveTask(AiTask task) {
+        if (isDatabaseEnabled()) {
+            taskDatabaseRepository.save(task);
+            return;
+        }
+
+        tasks.put(task.getId(), task);
+    }
+
+    private List<AiTask> getStoredTasks() {
+        if (isDatabaseEnabled()) {
+            return taskDatabaseRepository.findAll();
+        }
+
+        return tasks.values()
+                .stream()
+                .toList();
+    }
+
+    private boolean isDatabaseEnabled() {
+        return taskDatabaseRepository.isEnabled();
     }
 }

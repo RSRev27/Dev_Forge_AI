@@ -5,6 +5,7 @@ import com.devforge.ai.backend.dto.WorkerRegistrationRequest;
 import com.devforge.ai.backend.exception.NodeNotFoundException;
 import com.devforge.ai.backend.model.WorkerNode;
 import com.devforge.ai.backend.model.WorkerStatus;
+import com.devforge.ai.backend.repository.WorkerDatabaseRepository;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -16,6 +17,11 @@ import java.util.concurrent.ConcurrentHashMap;
 public class NodeService {
 
     private final Map<String, WorkerNode> workerNodes = new ConcurrentHashMap<>();
+    private final WorkerDatabaseRepository workerDatabaseRepository;
+
+    public NodeService(WorkerDatabaseRepository workerDatabaseRepository) {
+        this.workerDatabaseRepository = workerDatabaseRepository;
+    }
 
     public WorkerNode registerNode(MachineRegistrationRequest request) {
         WorkerRegistrationRequest workerRequest = new WorkerRegistrationRequest(
@@ -49,7 +55,7 @@ public class NodeService {
         workerNode.setCurrentLoad(request.currentLoad() == null ? 0 : request.currentLoad());
         workerNode.setStatus(WorkerStatus.ONLINE);
 
-        workerNodes.put(workerNode.getId(), workerNode);
+        saveWorker(workerNode);
 
         return workerNode;
     }
@@ -57,6 +63,10 @@ public class NodeService {
     public List<String> markInactiveNodesOffline(long timeoutSeconds) {
         LocalDateTime cutoffTime = LocalDateTime.now()
                 .minusSeconds(timeoutSeconds);
+
+        if (isDatabaseEnabled()) {
+            return workerDatabaseRepository.markInactiveWorkersOffline(cutoffTime);
+        }
 
         return workerNodes.values()
                 .stream()
@@ -72,6 +82,10 @@ public class NodeService {
     }
 
     public List<WorkerNode> getAllWorkers() {
+        if (isDatabaseEnabled()) {
+            return workerDatabaseRepository.getAllWorkers();
+        }
+
         return workerNodes.values()
                 .stream()
                 .toList();
@@ -82,6 +96,11 @@ public class NodeService {
     }
 
     public WorkerNode getWorkerById(String id) {
+        if (isDatabaseEnabled()) {
+            return workerDatabaseRepository.findById(id)
+                    .orElseThrow(() -> new NodeNotFoundException(id));
+        }
+
         WorkerNode workerNode = workerNodes.get(id);
 
         if (workerNode == null) {
@@ -94,11 +113,22 @@ public class NodeService {
     public WorkerNode updateHeartbeat(String id) {
         WorkerNode workerNode = getWorkerById(id);
         workerNode.refreshHeartbeat();
+        saveWorker(workerNode);
 
         return workerNode;
     }
 
     public void deleteNode(String id) {
+        if (isDatabaseEnabled()) {
+            boolean deleted = workerDatabaseRepository.deleteById(id);
+
+            if (!deleted) {
+                throw new NodeNotFoundException(id);
+            }
+
+            return;
+        }
+
         WorkerNode removedNode = workerNodes.remove(id);
 
         if (removedNode == null) {
@@ -109,6 +139,20 @@ public class NodeService {
     public void updateCurrentLoad(String id, int currentLoad) {
         WorkerNode workerNode = getWorkerById(id);
         workerNode.setCurrentLoad(currentLoad);
+        saveWorker(workerNode);
+    }
+
+    private void saveWorker(WorkerNode workerNode) {
+        if (isDatabaseEnabled()) {
+            workerDatabaseRepository.save(workerNode);
+            return;
+        }
+
+        workerNodes.put(workerNode.getId(), workerNode);
+    }
+
+    private boolean isDatabaseEnabled() {
+        return workerDatabaseRepository.isEnabled();
     }
 
     private String normalizeGpuName(String gpu) {

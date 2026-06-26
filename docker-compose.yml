@@ -1,0 +1,85 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: "${DEVFORGE_DB_ROOT_PASSWORD:-DevForgeRoot@2026}"
+      MYSQL_DATABASE: "${DEVFORGE_DB_NAME:-devforge_ai}"
+      MYSQL_USER: "${DEVFORGE_DB_USER:-devforge_ai_user}"
+      MYSQL_PASSWORD: "${DEVFORGE_DB_PASSWORD:-DevForgeAI@2026}"
+    ports:
+      - "${DEVFORGE_MYSQL_PORT:-3307}:3306"
+    volumes:
+      - devforge-ai-mysql-data:/var/lib/mysql
+      - ./mysql_db/devforge_ai_db.sql:/docker-entrypoint-initdb.d/devforge_ai_db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "${DEVFORGE_BACKEND_PORT:-8080}:8080"
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/${DEVFORGE_DB_NAME:-devforge_ai}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+      SPRING_DATASOURCE_USERNAME: "${DEVFORGE_DB_USER:-devforge_ai_user}"
+      SPRING_DATASOURCE_PASSWORD: "${DEVFORGE_DB_PASSWORD:-DevForgeAI@2026}"
+      DEVFORGE_NODES_HEARTBEAT_TIMEOUT_SECONDS: "${DEVFORGE_HEARTBEAT_TIMEOUT_SECONDS:-60}"
+      DEVFORGE_NODES_HEALTH_CHECK_INTERVAL_MS: "${DEVFORGE_HEALTH_CHECK_INTERVAL_MS:-5000}"
+      DEVFORGE_TASKS_ASSIGNMENT_CHECK_INTERVAL_MS: "${DEVFORGE_TASK_ASSIGNMENT_INTERVAL_MS:-5000}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  ollama:
+    image: "${DEVFORGE_OLLAMA_IMAGE:-ollama/ollama:latest}"
+    restart: unless-stopped
+    ports:
+      - "${DEVFORGE_OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - devforge-ai-ollama-data:/root/.ollama
+
+  ai-worker:
+    build:
+      context: ./ai-services/node-worker
+      dockerfile: Dockerfile
+    environment:
+      BACKEND_BASE_URL: "http://backend:8080"
+      WORKER_NAME: "${DEVFORGE_WORKER_NAME:-docker-ai-worker}"
+      WORKER_HOST: "ai-worker"
+      WORKER_PORT: "8001"
+      CPU_CORES: "${DEVFORGE_WORKER_CPU_CORES:-4}"
+      RAM_GB: "${DEVFORGE_WORKER_RAM_GB:-16}"
+      GPU: "${DEVFORGE_WORKER_GPU:-NONE}"
+      VRAM_GB: "${DEVFORGE_WORKER_VRAM_GB:-0}"
+      SUPPORTED_MODELS: "${DEVFORGE_SUPPORTED_MODELS:-llama3.2,tinyllama}"
+      MAX_CONCURRENT_TASKS: "${DEVFORGE_MAX_CONCURRENT_TASKS:-1}"
+      DEFAULT_MODEL: "${DEVFORGE_DEFAULT_MODEL:-llama3.2}"
+      OLLAMA_BASE_URL: "http://ollama:11434"
+    ports:
+      - "${DEVFORGE_WORKER_PORT:-8001}:8001"
+    depends_on:
+      - backend
+      - ollama
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      VITE_API_BASE_URL: "http://localhost:${DEVFORGE_BACKEND_PORT:-8080}"
+      VITE_WORKER_API_BASE_URL: "http://localhost:${DEVFORGE_WORKER_PORT:-8001}"
+    ports:
+      - "${DEVFORGE_FRONTEND_PORT:-5173}:5173"
+    depends_on:
+      - backend
+      - ai-worker
+
+volumes:
+  devforge-ai-mysql-data:
+  devforge-ai-ollama-data:

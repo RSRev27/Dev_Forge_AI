@@ -1,4 +1,5 @@
-const BASE_URL = "http://localhost:8000";
+const BASE_URL =
+  import.meta.env.VITE_WORKER_API_BASE_URL || "http://localhost:8001";
 
 async function request(path, options = {}) {
   const response = await fetch(`${BASE_URL}${path}`, {

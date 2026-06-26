@@ -45,6 +45,40 @@ public class AiTask {
 		this.updatedAt = now;
 	}
 
+	public AiTask(
+			String id,
+			String prompt,
+			String taskType,
+			String requestedModel,
+			String preferredNodeId,
+			String conversationId,
+			String conversationMode,
+			String assignedWorkerId,
+			TaskStatus status,
+			String result,
+			String errorMessage,
+			LocalDateTime createdAt,
+			LocalDateTime startedAt,
+			LocalDateTime completedAt,
+			LocalDateTime updatedAt
+	) {
+		this.id = id;
+		this.prompt = prompt;
+		this.taskType = taskType;
+		this.requestedModel = requestedModel;
+		this.preferredNodeId = preferredNodeId;
+		this.conversationId = conversationId;
+		this.conversationMode = conversationMode == null ? "NEW_CHAT" : conversationMode;
+		this.assignedWorkerId = assignedWorkerId;
+		this.status = status == null ? TaskStatus.QUEUED : status;
+		this.result = result;
+		this.errorMessage = errorMessage;
+		this.createdAt = createdAt == null ? LocalDateTime.now() : createdAt;
+		this.startedAt = startedAt;
+		this.completedAt = completedAt;
+		this.updatedAt = updatedAt == null ? this.createdAt : updatedAt;
+	}
+
 	public void markRunning() {
 		this.status = TaskStatus.RUNNING;
 		this.startedAt = LocalDateTime.now();
