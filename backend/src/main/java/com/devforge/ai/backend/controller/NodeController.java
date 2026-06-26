@@ -1,7 +1,7 @@
 package com.devforge.ai.backend.controller;
 
 import com.devforge.ai.backend.dto.MachineRegistrationRequest;
-import com.devforge.ai.backend.model.MachineNode;
+import com.devforge.ai.backend.model.WorkerNode;
 import com.devforge.ai.backend.service.NodeService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -21,10 +21,10 @@ public class NodeController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<MachineNode> registerNode(
+    public ResponseEntity<WorkerNode> registerNode(
             @Valid @RequestBody MachineRegistrationRequest request
     ) {
-        MachineNode registeredNode = nodeService.registerNode(request);
+        WorkerNode registeredNode = nodeService.registerNode(request);
 
         URI location = URI.create("/api/nodes/" + registeredNode.getId());
 
@@ -34,19 +34,19 @@ public class NodeController {
     }
 
     @GetMapping
-    public ResponseEntity<List<MachineNode>> getAllNodes() {
+    public ResponseEntity<List<WorkerNode>> getAllNodes() {
         return ResponseEntity.ok(nodeService.getAllNodes());
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<MachineNode> getNodeById(
+    public ResponseEntity<WorkerNode> getNodeById(
             @PathVariable String id
     ) {
         return ResponseEntity.ok(nodeService.getNodeById(id));
     }
 
     @PostMapping("/{id}/heartbeat")
-    public ResponseEntity<MachineNode> updateHeartbeat(
+    public ResponseEntity<WorkerNode> updateHeartbeat(
             @PathVariable String id
     ) {
         return ResponseEntity.ok(nodeService.updateHeartbeat(id));

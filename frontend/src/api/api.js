@@ -41,6 +41,26 @@ export const nodeApi = {
     }),
 };
 
+export const workerNodeApi = {
+  getAll: () => request("/api/workers"),
+
+  register: (worker) =>
+    request("/api/workers/register", {
+      method: "POST",
+      body: JSON.stringify(worker),
+    }),
+
+  heartbeat: (id) =>
+    request(`/api/workers/${id}/heartbeat`, {
+      method: "POST",
+    }),
+
+  delete: (id) =>
+    request(`/api/workers/${id}`, {
+      method: "DELETE",
+    }),
+};
+
 export const taskApi = {
   getAll: () => request("/api/tasks"),
 
@@ -51,12 +71,12 @@ export const taskApi = {
     }),
 
   start: (id, nodeId) =>
-  request(`/api/tasks/${id}/start`, {
-    method: "POST",
-    body: JSON.stringify({
-      nodeId: nodeId,
+    request(`/api/tasks/${id}/start`, {
+      method: "POST",
+      body: JSON.stringify({
+        nodeId: nodeId,
+      }),
     }),
-  }),
 
   complete: (id, result) =>
     request(`/api/tasks/${id}/complete`, {
@@ -67,10 +87,10 @@ export const taskApi = {
     }),
 
   fail: (id, errorMessage) =>
-  request(`/api/tasks/${id}/fail`, {
-    method: "POST",
-    body: JSON.stringify({
-      errorMessage: errorMessage,
+    request(`/api/tasks/${id}/fail`, {
+      method: "POST",
+      body: JSON.stringify({
+        errorMessage: errorMessage,
+      }),
     }),
-  }),
 };

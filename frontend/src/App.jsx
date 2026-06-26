@@ -1,88 +1,105 @@
-import { useEffect, useState } from "react";
-import { nodeApi, taskApi } from "./api/api";
+import { useEffect, useMemo, useState } from "react";
+import { taskApi, workerNodeApi } from "./api/api";
 import "./App.css";
-import { workerApi } from "./api/workerApi";
+
+const CURRENT_CONVERSATION_KEY = "devforge.currentConversationId";
+
+const defaultTaskForm = {
+  prompt: "",
+  taskType: "CHAT",
+  requestedModel: "llama3.2",
+  conversationMode: "CONTINUE",
+};
+
+const defaultWorkerForm = {
+  name: "local-ai-worker",
+  host: "localhost",
+  port: 8001,
+  cpuCores: 4,
+  ramGb: 16,
+  gpu: "GTX 1660 Ti",
+  vramGb: 6,
+  supportedModels: "llama3.2,tinyllama",
+  maxConcurrentTasks: 1,
+};
 
 function App() {
-  const [nodes, setNodes] = useState([]);
+  const [workers, setWorkers] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [message, setMessage] = useState("");
-  const [taskResults, setTaskResults] = useState({});
-  const [workerStatus, setWorkerStatus] = useState(null);
-  const [workerHistory, setWorkerHistory] = useState([]);
-
-  const [nodeForm, setNodeForm] = useState({
-    name: "",
-    host: "localhost",
-    port: 8000,
-    cpuCores: 4,
-    ramGb: 16,
-    gpu: "GTX 1660 Ti",
-    vramGb: 6,
-  });
-
-  const [taskForm, setTaskForm] = useState({
-    prompt: "",
-    taskType: "CHAT",
-  });
+  const [isLoading, setIsLoading] = useState(false);
+  const [taskForm, setTaskForm] = useState(defaultTaskForm);
+  const [workerForm, setWorkerForm] = useState(defaultWorkerForm);
+  const [currentConversationId, setCurrentConversationId] = useState(() =>
+    localStorage.getItem(CURRENT_CONVERSATION_KEY) || ""
+  );
 
   useEffect(() => {
     loadDashboard();
 
-    const interval = setInterval(() => {
-      loadDashboard();
-      loadWorkerHistory();
-    }, 5000);
+    const interval = setInterval(loadDashboard, 5000);
 
     return () => clearInterval(interval);
   }, []);
 
-  const onlineNodeCount = nodes.filter((node) => node.status === "ONLINE").length;
-  const runningTaskCount = tasks.filter((task) => task.status === "RUNNING").length;
-  const completedTaskCount = tasks.filter((task) => task.status === "COMPLETED").length;
+  const workerById = useMemo(() => {
+    return new Map(workers.map((worker) => [worker.id, worker]));
+  }, [workers]);
+
+  const sortedTasks = useMemo(() => {
+    return [...tasks].sort((taskA, taskB) => {
+      const createdA = Date.parse(taskA.createdAt || "") || 0;
+      const createdB = Date.parse(taskB.createdAt || "") || 0;
+
+      return createdB - createdA;
+    });
+  }, [tasks]);
+
+  const onlineWorkerCount = workers.filter(
+    (worker) => worker.status === "ONLINE"
+  ).length;
+  const activeTaskCount = tasks.filter((task) =>
+    ["ASSIGNED", "RUNNING"].includes(task.status)
+  ).length;
+  const completedTaskCount = tasks.filter(
+    (task) => task.status === "COMPLETED"
+  ).length;
 
   async function loadDashboard() {
     try {
-      const [nodeData, taskData] = await Promise.all([
-        nodeApi.getAll(),
+      const [workerData, taskData] = await Promise.all([
+        workerNodeApi.getAll(),
         taskApi.getAll(),
       ]);
 
-      setNodes(nodeData);
+      setWorkers(workerData);
       setTasks(taskData);
-      setMessage("");
     } catch (error) {
-      setMessage("Failed to load dashboard. Check if backend is running.");
+      setMessage("Unable to refresh dashboard. Check that the backend is running.");
       console.error(error);
     }
   }
 
-  async function registerNode(event) {
+  async function registerWorker(event) {
     event.preventDefault();
 
     try {
-      await nodeApi.register({
-        ...nodeForm,
-        port: Number(nodeForm.port),
-        cpuCores: Number(nodeForm.cpuCores),
-        ramGb: Number(nodeForm.ramGb),
-        vramGb: Number(nodeForm.vramGb),
+      await workerNodeApi.register({
+        name: workerForm.name.trim(),
+        host: workerForm.host.trim(),
+        port: Number(workerForm.port),
+        cpuCores: Number(workerForm.cpuCores),
+        ramGb: Number(workerForm.ramGb),
+        gpu: workerForm.gpu.trim(),
+        vramGb: Number(workerForm.vramGb),
+        supportedModels: parseSupportedModels(workerForm.supportedModels),
+        maxConcurrentTasks: Number(workerForm.maxConcurrentTasks),
       });
 
-      setMessage("Node registered successfully.");
-      setNodeForm({
-        name: "",
-        host: "localhost",
-        port: 8000,
-        cpuCores: 4,
-        ramGb: 16,
-        gpu: "GTX 1660 Ti",
-        vramGb: 6,
-      });
-
-      loadDashboard();
+      setMessage("Worker registered.");
+      await loadDashboard();
     } catch (error) {
-      setMessage("Failed to register node.");
+      setMessage("Worker registration failed. Check the form values.");
       console.error(error);
     }
   }
@@ -90,115 +107,82 @@ function App() {
   async function createTask(event) {
     event.preventDefault();
 
-    try {
-      await taskApi.create(taskForm);
+    if (!taskForm.prompt.trim()) {
+      setMessage("Enter a prompt before creating a task.");
+      return;
+    }
 
-      setMessage("Task created successfully.");
+    setIsLoading(true);
+
+    try {
+      const shouldContinue =
+        taskForm.conversationMode === "CONTINUE" && currentConversationId;
+
+      const createdTask = await taskApi.create({
+        prompt: taskForm.prompt.trim(),
+        taskType: taskForm.taskType,
+        requestedModel: taskForm.requestedModel.trim(),
+        conversationMode: shouldContinue ? "SAME_CHAT" : "NEW_CHAT",
+        conversationId: shouldContinue ? currentConversationId : "",
+      });
+
+      if (createdTask.conversationId) {
+        setCurrentConversationId(createdTask.conversationId);
+        localStorage.setItem(CURRENT_CONVERSATION_KEY, createdTask.conversationId);
+      }
+
       setTaskForm({
+        ...taskForm,
         prompt: "",
-        taskType: "CHAT",
+        conversationMode: "CONTINUE",
       });
-
-      loadDashboard();
+      setMessage("Task queued for an available worker.");
+      await loadDashboard();
     } catch (error) {
-      setMessage("Failed to create task.");
+      setMessage("Task creation failed.");
       console.error(error);
+    } finally {
+      setIsLoading(false);
     }
   }
 
-  async function sendHeartbeat(id) {
+  async function sendHeartbeat(workerId) {
     try {
-      await nodeApi.heartbeat(id);
+      await workerNodeApi.heartbeat(workerId);
       setMessage("Heartbeat sent.");
-      loadDashboard();
+      await loadDashboard();
     } catch (error) {
-      setMessage("Failed to send heartbeat.");
+      setMessage("Heartbeat failed.");
       console.error(error);
     }
   }
 
-  async function deleteNode(id) {
+  async function deleteWorker(workerId) {
     try {
-      await nodeApi.delete(id);
-      setMessage("Node deleted.");
-      loadDashboard();
+      await workerNodeApi.delete(workerId);
+      setMessage("Worker removed.");
+      await loadDashboard();
     } catch (error) {
-      setMessage("Failed to delete node.");
+      setMessage("Failed to remove worker.");
       console.error(error);
     }
   }
 
-  async function completeTask(id) {
-    try {
-      const result = taskResults[id] || "Task completed from dashboard.";
-
-      await taskApi.complete(id, result);
-
-      setMessage("Task marked as complete.");
-      setTaskResults({
-        ...taskResults,
-        [id]: "",
-      });
-
-      loadDashboard();
-    } catch (error) {
-      setMessage("Failed to complete task.");
-      console.error(error);
-    }
+  function parseSupportedModels(value) {
+    return value
+      .split(",")
+      .map((model) => model.trim())
+      .filter(Boolean);
   }
 
-  function findBestAvailableNode() {
-    const onlineNodes = nodes.filter((node) => node.status === "ONLINE");
+  function getAssignedWorkerName(task) {
+    const workerId = task.assignedWorkerId || task.assignedNodeId;
 
-    if (onlineNodes.length === 0) {
-      return null;
+    if (!workerId) {
+      return "Unassigned";
     }
 
-    return onlineNodes.reduce((bestNode, currentNode) => {
-      const bestNodeRunningTasks = tasks.filter(
-        (task) => task.status === "RUNNING" && task.assignedNodeId === bestNode.id
-      ).length;
-
-      const currentNodeRunningTasks = tasks.filter(
-        (task) => task.status === "RUNNING" && task.assignedNodeId === currentNode.id
-      ).length;
-
-      return currentNodeRunningTasks < bestNodeRunningTasks ? currentNode : bestNode;
-    });
-  }
-
-  function getNodeNameById(nodeId) {
-    if (!nodeId) {
-      return "Not assigned";
-    }
-
-    const node = nodes.find((node) => node.id === nodeId);
-    return node ? node.name : "Unknown node";
-  }
-
-  function getTaskName(task) {
-    if (!task) {
-      return "Unknown task";
-    }
-
-    const promptPreview = task.prompt?.trim();
-
-    if (!promptPreview) {
-      return `${task.taskType || "AI"} task`;
-    }
-
-    return promptPreview.length > 54
-      ? `${promptPreview.slice(0, 54)}...`
-      : promptPreview;
-  }
-
-  function getTaskNameById(taskId) {
-    const task = tasks.find((task) => task.id === taskId);
-    return getTaskName(task);
-  }
-
-  function getNodeNameForTask(task) {
-    return getNodeNameById(task.assignedNodeId || task.preferredNodeId);
+    return workerById.get(workerId)?.name || "Assigned worker unavailable";
   }
 
   function formatDateTime(value) {
@@ -206,138 +190,60 @@ function App() {
       return "Not available";
     }
 
-    return new Date(value).toLocaleString();
-  }
+    const date = new Date(value);
 
-  function replaceKnownIds(text) {
-    if (!text) {
+    if (Number.isNaN(date.getTime())) {
       return "Not available";
     }
 
-    let readableText = text;
-
-    nodes.forEach((node) => {
-      readableText = readableText.replaceAll(node.id, node.name);
-    });
-
-    tasks.forEach((task) => {
-      readableText = readableText.replaceAll(task.id, getTaskName(task));
-    });
-
-    return readableText;
+    return date.toLocaleString();
   }
 
-  function getWorkerStatusRows() {
-    if (!workerStatus) {
-      return [];
+  function getTaskTitle(task) {
+    const prompt = task.prompt?.trim();
+
+    if (!prompt) {
+      return `${task.taskType || "AI"} task`;
     }
 
-    return [
-      ["Worker", workerStatus.running ? "Running" : "Stopped"],
-      ["Node", getNodeNameById(workerStatus.nodeId)],
-      ["Poll interval", `${workerStatus.pollIntervalSeconds} seconds`],
-      ["Last status", workerStatus.lastStatus || "Not available"],
-      ["Last task", workerStatus.lastTaskId ? getTaskNameById(workerStatus.lastTaskId) : "Not available"],
-      ["Last message", replaceKnownIds(workerStatus.lastMessage)],
-    ];
+    return prompt.length > 64 ? `${prompt.slice(0, 64)}...` : prompt;
   }
 
-  async function startTask(taskId) {
-    try {
-      const selectedNode = findBestAvailableNode();
-
-      if (!selectedNode) {
-        setMessage("No ONLINE node available. Register a node or send heartbeat first.");
-        return;
-      }
-
-      await taskApi.start(taskId, selectedNode.id);
-
-      setMessage(`Task started and assigned to ${selectedNode.name}.`);
-      loadDashboard();
-    } catch (error) {
-      setMessage("Failed to start task.");
-      console.error(error);
+  function getWorkerModels(worker) {
+    if (!worker.supportedModels || worker.supportedModels.length === 0) {
+      return "No model list";
     }
-  }
 
-  async function failTask(id) {
-    try {
-      const reason = "Task failed from dashboard.";
-
-      await taskApi.fail(id, reason);
-
-      setMessage("Task marked as failed.");
-      loadDashboard();
-    } catch (error) {
-      setMessage("Failed to fail task.");
-      console.error(error);
-    }
-  }
-
-  async function startAutoWorker(nodeId) {
-    try {
-      await workerApi.startAuto(nodeId);
-
-      setMessage("Auto worker started.");
-
-      loadWorkerStatus(nodeId);
-    } catch (error) {
-      setMessage("Failed to start auto worker.");
-      console.error(error);
-    }
-  }
-
-  async function stopAutoWorker(nodeId) {
-    try {
-      await workerApi.stopAuto(nodeId);
-
-      setMessage("Auto worker stopped.");
-
-      loadWorkerStatus(nodeId);
-    } catch (error) {
-      setMessage("Failed to stop auto worker.");
-      console.error(error);
-    }
-  }
-
-  async function loadWorkerStatus(nodeId) {
-    try {
-      const data = await workerApi.getStatus(nodeId);
-
-      setWorkerStatus(data);
-    } catch (error) {
-      console.error(error);
-    }
-  }
-
-  async function loadWorkerHistory() {
-    try {
-      const data = await workerApi.getHistory();
-
-      setWorkerHistory(data);
-    } catch (error) {
-      console.error(error);
-    }
+    return worker.supportedModels.join(", ");
   }
 
   return (
     <div className="app">
       <header className="header">
-        <div>
-          <p className="eyebrow">Distributed AI control plane</p>
-          <h1>Dev Forge AI</h1>
-          <p>Monitor machines, dispatch prompts, and review worker output from one focused dashboard.</p>
+        <div className="brand-block">
+          <img
+            className="brand-logo"
+            src="/devforge-logo.svg"
+            alt="DevForge AI logo"
+          />
+          <div>
+            <p className="eyebrow">Distributed AI control plane</p>
+            <h1>DevForge AI</h1>
+            <p>
+              Submit prompts, monitor worker capacity, and read model output without
+              exposing internal routing IDs.
+            </p>
+          </div>
         </div>
 
         <div className="header-stats" aria-label="Dashboard summary">
           <div>
-            <strong>{onlineNodeCount}</strong>
-            <span>online nodes</span>
+            <strong>{onlineWorkerCount}</strong>
+            <span>online workers</span>
           </div>
           <div>
-            <strong>{runningTaskCount}</strong>
-            <span>running tasks</span>
+            <strong>{activeTaskCount}</strong>
+            <span>active tasks</span>
           </div>
           <div>
             <strong>{completedTaskCount}</strong>
@@ -352,79 +258,6 @@ function App() {
         <section className="card">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Capacity</p>
-              <h2>Register Machine Node</h2>
-            </div>
-          </div>
-
-          <form onSubmit={registerNode} className="form">
-            <input
-              placeholder="Node name"
-              value={nodeForm.name}
-              onChange={(e) =>
-                setNodeForm({ ...nodeForm, name: e.target.value })
-              }
-            />
-
-            <input
-              placeholder="Host"
-              value={nodeForm.host}
-              onChange={(e) =>
-                setNodeForm({ ...nodeForm, host: e.target.value })
-              }
-            />
-
-            <input
-              type="number"
-              placeholder="Port"
-              value={nodeForm.port}
-              onChange={(e) =>
-                setNodeForm({ ...nodeForm, port: e.target.value })
-              }
-            />
-
-            <input
-              type="number"
-              placeholder="CPU cores"
-              value={nodeForm.cpuCores}
-              onChange={(e) =>
-                setNodeForm({ ...nodeForm, cpuCores: e.target.value })
-              }
-            />
-
-            <input
-              type="number"
-              placeholder="RAM GB"
-              value={nodeForm.ramGb}
-              onChange={(e) =>
-                setNodeForm({ ...nodeForm, ramGb: e.target.value })
-              }
-            />
-
-            <input
-              placeholder="GPU"
-              value={nodeForm.gpu}
-              onChange={(e) =>
-                setNodeForm({ ...nodeForm, gpu: e.target.value })
-              }
-            />
-
-            <input
-              type="number"
-              placeholder="VRAM GB"
-              value={nodeForm.vramGb}
-              onChange={(e) =>
-                setNodeForm({ ...nodeForm, vramGb: e.target.value })
-              }
-            />
-
-            <button type="submit">Register Node</button>
-          </form>
-        </section>
-
-        <section className="card">
-          <div className="section-heading">
-            <div>
               <p className="eyebrow">Queue</p>
               <h2>Create AI Task</h2>
             </div>
@@ -432,25 +265,161 @@ function App() {
 
           <form onSubmit={createTask} className="form">
             <textarea
-              placeholder="Enter AI prompt"
+              placeholder="Enter a prompt for the local model"
               value={taskForm.prompt}
-              onChange={(e) =>
-                setTaskForm({ ...taskForm, prompt: e.target.value })
+              onChange={(event) =>
+                setTaskForm({ ...taskForm, prompt: event.target.value })
               }
             />
 
+            <div className="form-row">
+              <select
+                value={taskForm.taskType}
+                onChange={(event) =>
+                  setTaskForm({ ...taskForm, taskType: event.target.value })
+                }
+              >
+                <option value="CHAT">Chat</option>
+                <option value="CODE">Code</option>
+                <option value="SUMMARY">Summary</option>
+              </select>
+
+              <input
+                placeholder="Requested model"
+                value={taskForm.requestedModel}
+                onChange={(event) =>
+                  setTaskForm({
+                    ...taskForm,
+                    requestedModel: event.target.value,
+                  })
+                }
+              />
+            </div>
+
             <select
-              value={taskForm.taskType}
-              onChange={(e) =>
-                setTaskForm({ ...taskForm, taskType: e.target.value })
+              value={taskForm.conversationMode}
+              onChange={(event) =>
+                setTaskForm({
+                  ...taskForm,
+                  conversationMode: event.target.value,
+                })
               }
             >
-              <option value="CHAT">CHAT</option>
-              <option value="CODE">CODE</option>
-              <option value="SUMMARY">SUMMARY</option>
+              <option value="CONTINUE">Continue current conversation</option>
+              <option value="NEW">Start new conversation</option>
             </select>
 
-            <button type="submit">Create Task</button>
+            <button type="submit" disabled={isLoading}>
+              {isLoading ? "Queueing..." : "Submit Prompt"}
+            </button>
+          </form>
+        </section>
+
+        <section className="card">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Capacity</p>
+              <h2>Register Worker</h2>
+            </div>
+          </div>
+
+          <form onSubmit={registerWorker} className="form">
+            <div className="form-row">
+              <input
+                placeholder="Worker name"
+                value={workerForm.name}
+                onChange={(event) =>
+                  setWorkerForm({ ...workerForm, name: event.target.value })
+                }
+              />
+
+              <input
+                placeholder="Host"
+                value={workerForm.host}
+                onChange={(event) =>
+                  setWorkerForm({ ...workerForm, host: event.target.value })
+                }
+              />
+            </div>
+
+            <div className="form-row three">
+              <input
+                type="number"
+                min="1"
+                max="65535"
+                placeholder="Port"
+                value={workerForm.port}
+                onChange={(event) =>
+                  setWorkerForm({ ...workerForm, port: event.target.value })
+                }
+              />
+
+              <input
+                type="number"
+                min="1"
+                placeholder="CPU cores"
+                value={workerForm.cpuCores}
+                onChange={(event) =>
+                  setWorkerForm({ ...workerForm, cpuCores: event.target.value })
+                }
+              />
+
+              <input
+                type="number"
+                min="1"
+                placeholder="RAM GB"
+                value={workerForm.ramGb}
+                onChange={(event) =>
+                  setWorkerForm({ ...workerForm, ramGb: event.target.value })
+                }
+              />
+            </div>
+
+            <div className="form-row three">
+              <input
+                placeholder="GPU"
+                value={workerForm.gpu}
+                onChange={(event) =>
+                  setWorkerForm({ ...workerForm, gpu: event.target.value })
+                }
+              />
+
+              <input
+                type="number"
+                min="0"
+                placeholder="VRAM GB"
+                value={workerForm.vramGb}
+                onChange={(event) =>
+                  setWorkerForm({ ...workerForm, vramGb: event.target.value })
+                }
+              />
+
+              <input
+                type="number"
+                min="1"
+                placeholder="Max tasks"
+                value={workerForm.maxConcurrentTasks}
+                onChange={(event) =>
+                  setWorkerForm({
+                    ...workerForm,
+                    maxConcurrentTasks: event.target.value,
+                  })
+                }
+              />
+            </div>
+
+            <input
+              placeholder="Supported models, comma-separated"
+              value={workerForm.supportedModels}
+              onChange={(event) =>
+                setWorkerForm({
+                  ...workerForm,
+                  supportedModels: event.target.value,
+                })
+              }
+            />
+
+            <button type="submit">Register Worker</button>
           </form>
         </section>
 
@@ -458,219 +427,146 @@ function App() {
           <div className="section-heading">
             <div>
               <p className="eyebrow">Fleet</p>
-              <h2>Machine Nodes</h2>
+              <h2>Worker Dashboard</h2>
             </div>
             <button className="secondary-button" onClick={loadDashboard}>
               Refresh
             </button>
           </div>
 
-          <div className="list">
-            {nodes.length === 0 && <p className="empty-state">No nodes registered.</p>}
-
-            {nodes.map((node) => (
-              <div key={node.id} className="list-item">
-                <div>
-                  <div className="item-title">
-                    <h3>{node.name}</h3>
-                    <span className={`badge ${node.status.toLowerCase()}`}>{node.status}</span>
+          {workers.length === 0 ? (
+            <p className="empty-state">No workers registered yet.</p>
+          ) : (
+            <div className="worker-grid">
+              {workers.map((worker) => (
+                <article key={worker.id} className="worker-card">
+                  <div className="card-title-row">
+                    <h3>{worker.name}</h3>
+                    <span className={`badge ${worker.status?.toLowerCase()}`}>
+                      {worker.status}
+                    </span>
                   </div>
-                  <p className="muted">
-                    {node.host}:{node.port}
-                  </p>
-                  <p className="metadata">
-                    CPU: {node.cpuCores} cores | RAM: {node.ramGb} GB | GPU:{" "}
-                    {node.gpu || "N/A"} | VRAM: {node.vramGb} GB
-                  </p>
-                </div>
 
-                <div className="actions">
-                  <button onClick={() => sendHeartbeat(node.id)}>
-                    Heartbeat
-                  </button>
-                  <button className="danger-button" onClick={() => deleteNode(node.id)}>
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+                  <div className="metric-grid">
+                    <div>
+                      <span>CPU</span>
+                      <strong>{worker.cpuCores} cores</strong>
+                    </div>
+                    <div>
+                      <span>RAM</span>
+                      <strong>{worker.ramGb} GB</strong>
+                    </div>
+                    <div>
+                      <span>GPU</span>
+                      <strong>{worker.gpu || "None"}</strong>
+                    </div>
+                    <div>
+                      <span>VRAM</span>
+                      <strong>{worker.vramGb} GB</strong>
+                    </div>
+                  </div>
 
-        <section className="card">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Automation</p>
-              <h2>Worker Controls</h2>
-            </div>
-          </div>
+                  <div className="worker-detail">
+                    <span>Supported models</span>
+                    <strong>{getWorkerModels(worker)}</strong>
+                  </div>
 
-          <div className="list compact-list">
-            {nodes.length === 0 && <p className="empty-state">Register a node to enable worker controls.</p>}
+                  <div className="worker-detail">
+                    <span>Load</span>
+                    <strong>
+                      {worker.currentLoad} / {worker.maxConcurrentTasks}
+                    </strong>
+                  </div>
 
-            {nodes.map((node) => (
-              <div key={node.id} className="list-item compact">
-                <div>
-                  <h3>{node.name}</h3>
-                  <span className={`badge ${node.status.toLowerCase()}`}>{node.status}</span>
-                </div>
+                  <div className="worker-detail">
+                    <span>Last heartbeat</span>
+                    <strong>{formatDateTime(worker.lastHeartbeat)}</strong>
+                  </div>
 
-                <div className="actions stacked">
-                  <button onClick={() => startAutoWorker(node.id)}>Start Auto Worker</button>
-
-                  <button className="danger-button" onClick={() => stopAutoWorker(node.id)}>
-                    Stop Auto Worker
-                  </button>
-
-                  <button className="secondary-button" onClick={() => loadWorkerStatus(node.id)}>
-                    Refresh Status
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="card">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Runtime</p>
-              <h2>Worker Status</h2>
-            </div>
-          </div>
-
-          {workerStatus ? (
-            <div className="status-panel">
-              {getWorkerStatusRows().map(([label, value]) => (
-                <div key={label} className="status-row">
-                  <span>{label}</span>
-                  <strong>{value}</strong>
-                </div>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => sendHeartbeat(worker.id)}
+                    >
+                      Heartbeat
+                    </button>
+                    <button
+                      type="button"
+                      className="danger-button"
+                      onClick={() => deleteWorker(worker.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </article>
               ))}
             </div>
-          ) : (
-            <p className="empty-state">No status loaded</p>
           )}
-        </section>
-
-        <section className="card">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Recent runs</p>
-              <h2>Worker Execution History</h2>
-            </div>
-          </div>
-
-          <div className="list compact-list">
-            {workerHistory.length === 0 && <p className="empty-state">No worker executions yet.</p>}
-
-            {workerHistory.map((record) => (
-              <div key={`${record.taskId}-${record.completedAt}`} className="list-item compact">
-                <div>
-                  <div className="item-title">
-                    <h3>{record.prompt ? getTaskName(record) : getTaskNameById(record.taskId)}</h3>
-                    <span className={`badge ${record.status.toLowerCase()}`}>{record.status}</span>
-                  </div>
-                  <p className="metadata">Type: {record.taskType || "AI"}</p>
-                  <p className="metadata">Node: {getNodeNameById(record.nodeId)}</p>
-                  <p className="metadata">Duration: {record.durationMs} ms</p>
-                  <p className="muted">Completed: {formatDateTime(record.completedAt)}</p>
-                  {record.resultPreview && (
-                    <div className="result-panel compact-result">
-                      <span>AI response preview</span>
-                      <p>{record.resultPreview}</p>
-                    </div>
-                  )}
-                  {record.errorMessage && (
-                    <div className="result-panel error-result">
-                      <span>Error</span>
-                      <p>{replaceKnownIds(record.errorMessage)}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
         </section>
 
         <section className="card wide">
           <div className="section-heading">
             <div>
-              <p className="eyebrow">Work queue</p>
-              <h2>Tasks</h2>
+              <p className="eyebrow">Responses</p>
+              <h2>Task Results</h2>
             </div>
+            <button className="secondary-button" onClick={loadDashboard}>
+              Refresh
+            </button>
           </div>
 
-          <div className="list">
-            {tasks.length === 0 && <p className="empty-state">No tasks created.</p>}
-
-            {tasks.map((task) => (
-              <div key={task.id} className="list-item">
-                <div>
-                  <div className="item-title">
-                    <h3>{getTaskName(task)}</h3>
-                    <span className={`badge ${task.status.toLowerCase()}`}>{task.status}</span>
+          {sortedTasks.length === 0 ? (
+            <p className="empty-state">No prompts have been submitted yet.</p>
+          ) : (
+            <div className="task-list">
+              {sortedTasks.map((task) => (
+                <article key={task.id} className="task-card">
+                  <div className="card-title-row">
+                    <h3>{getTaskTitle(task)}</h3>
+                    <span className={`badge ${task.status?.toLowerCase()}`}>
+                      {task.status}
+                    </span>
                   </div>
-                  <p className="metadata">Type: {task.taskType}</p>
-                  <p>{task.prompt}</p>
-                  <p className="metadata">Assigned Node: {getNodeNameForTask(task)}</p>
-                  {task.result && (
-                    <div className="result-panel">
-                      <span>AI response</span>
+
+                  <div className="task-meta">
+                    <span>{task.taskType || "CHAT"}</span>
+                    <span>Model: {task.requestedModel || "Backend default"}</span>
+                    <span>Worker: {getAssignedWorkerName(task)}</span>
+                    <span>Created: {formatDateTime(task.createdAt)}</span>
+                    {task.completedAt && (
+                      <span>Completed: {formatDateTime(task.completedAt)}</span>
+                    )}
+                  </div>
+
+                  <div className="prompt-panel">
+                    <span>Prompt</span>
+                    <p>{task.prompt}</p>
+                  </div>
+
+                  <div className="response-panel">
+                    <span>AI response</span>
+                    {task.result ? (
                       <p>{task.result}</p>
-                    </div>
-                  )}
-                  {task.errorMessage && (
-                    <div className="result-panel error-result">
-                      <span>Error</span>
-                      <p>{replaceKnownIds(task.errorMessage)}</p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="task-complete-box">
-                  <textarea
-                    placeholder="Enter task result before completing"
-                    value={taskResults[task.id] || ""}
-                    onChange={(e) =>
-                      setTaskResults({
-                        ...taskResults,
-                        [task.id]: e.target.value,
-                      })
-                    }
-                  />
-
-                  <div className="actions">
-                    <button
-                      onClick={() => startTask(task.id)}
-                      disabled={
-                        task.status === "RUNNING" ||
-                        task.status === "COMPLETED" ||
-                        task.status === "FAILED"
-                      }
-                    >
-                      Run AI Worker
-                    </button>
-
-                    <button
-                      onClick={() => completeTask(task.id)}
-                      disabled={task.status === "COMPLETED" || task.status === "FAILED"}
-                    >
-                      Complete
-                    </button>
-
-                    <button
-                      className="danger-button"
-                      onClick={() => failTask(task.id)}
-                      disabled={task.status === "COMPLETED" || task.status === "FAILED"}
-                    >
-                      Fail
-                    </button>
+                    ) : (
+                      <p className="muted">
+                        {task.errorMessage
+                          ? "No response was returned."
+                          : "Waiting for worker output..."}
+                      </p>
+                    )}
                   </div>
-                </div>
-              </div>
-            ))}
-          </div>
+
+                  {task.errorMessage && (
+                    <div className="error-panel">
+                      <span>Error</span>
+                      <p>{task.errorMessage}</p>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
         </section>
       </main>
     </div>

@@ -13,7 +13,16 @@ public record TaskSubmissionRequest(
         @Size(max = 50, message = "Task type must not exceed 50 characters")
         String taskType,
 
+        @Size(max = 100, message = "Requested model must not exceed 100 characters")
+        String requestedModel,
+
         @Size(max = 100, message = "Preferred node ID must not exceed 100 characters")
-        String preferredNodeId
+        String preferredNodeId,
+
+        @Size(max = 100, message = "Conversation ID must not exceed 100 characters")
+        String conversationId,
+
+        @Size(max = 50, message = "Conversation mode must not exceed 50 characters")
+        String conversationMode
 ) {
 }

@@ -11,7 +11,13 @@ class NodeRegistrationRequest(BaseModel):
     vramGb: int
 
 
-class MachineNode(BaseModel):
+class WorkerRegistrationRequest(NodeRegistrationRequest):
+    supportedModels: list[str] = []
+    currentLoad: int = 0
+    maxConcurrentTasks: int = 1
+
+
+class WorkerNode(BaseModel):
     id: str
     name: str
     host: str
@@ -20,15 +26,27 @@ class MachineNode(BaseModel):
     ramGb: int
     gpu: str
     vramGb: int
+    supportedModels: list[str] = []
+    currentLoad: int = 0
+    maxConcurrentTasks: int = 1
     status: str
     registeredAt: str | None = None
     lastHeartbeat: str | None = None
+
+
+class MachineNode(WorkerNode):
+    pass
+
 
 class TaskResponse(BaseModel):
     id: str
     prompt: str | None = None
     taskType: str | None = None
+    requestedModel: str | None = None
     preferredNodeId: str | None = None
+    conversationId: str | None = None
+    conversationMode: str | None = None
+    assignedWorkerId: str | None = None
     assignedNodeId: str | None = None
     status: str
     createdAt: str | None = None

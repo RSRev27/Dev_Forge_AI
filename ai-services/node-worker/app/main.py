@@ -9,18 +9,13 @@ from pydantic import BaseModel
 from app.ai_engine import AiEngine
 from app.config import get_settings
 from app.coordinator_client import CoordinatorClient, CoordinatorClientError
-from app.models import (
-    MachineNode,
-    NodeRegistrationRequest,
-    RunOnceResponse,
-    WorkerExecutionRecord,
-)
+from app.models import RunOnceResponse, TaskResponse, WorkerExecutionRecord, WorkerNode, WorkerRegistrationRequest
 
 settings = get_settings()
 
 app = FastAPI(
     title="DevForge AI Node Worker",
-    version="0.3.0",
+    version="0.4.0",
 )
 
 app.add_middleware(
@@ -34,12 +29,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-worker_loop_tasks: dict[str, asyncio.Task] = {}
-worker_loop_running: dict[str, bool] = {}
+worker_id: str | None = None
+worker_node: WorkerNode | None = None
 worker_last_status: str | None = None
 worker_last_message: str | None = None
 worker_last_task_id: str | None = None
 
+registration_lock = asyncio.Lock()
+background_tasks: list[asyncio.Task] = []
+active_processing_tasks: set[asyncio.Task] = set()
 worker_execution_history: list[WorkerExecutionRecord] = []
 
 
@@ -48,16 +46,39 @@ class HealthResponse(BaseModel):
     service_name: str
     node_name: str
     coordinator_url: str
+    workerId: str | None = None
     timestamp: str
 
 
 class WorkerAutoStatusResponse(BaseModel):
     running: bool
     nodeId: str | None = None
+    workerId: str | None = None
     pollIntervalSeconds: int
     lastStatus: str | None = None
     lastMessage: str | None = None
     lastTaskId: str | None = None
+
+
+@app.on_event("startup")
+async def start_worker_runtime() -> None:
+    background_tasks.append(asyncio.create_task(heartbeat_loop()))
+    background_tasks.append(asyncio.create_task(task_polling_loop()))
+
+
+@app.on_event("shutdown")
+async def stop_worker_runtime() -> None:
+    for task in [*background_tasks, *active_processing_tasks]:
+        task.cancel()
+
+    for task in [*background_tasks, *active_processing_tasks]:
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    background_tasks.clear()
+    active_processing_tasks.clear()
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -65,86 +86,151 @@ def health_check() -> HealthResponse:
     return HealthResponse(
         status="UP",
         service_name=settings.service_name,
-        node_name=settings.node_name,
-        coordinator_url=settings.coordinator_url,
+        node_name=settings.worker_name,
+        coordinator_url=settings.backend_base_url,
+        workerId=worker_id,
         timestamp=datetime.now(timezone.utc).isoformat(),
     )
 
 
-async def register_node_with_coordinator() -> MachineNode:
-    request = NodeRegistrationRequest(
-        name=settings.node_name,
-        host=settings.node_host,
-        port=settings.node_port,
+def build_worker_registration_request() -> WorkerRegistrationRequest:
+    return WorkerRegistrationRequest(
+        name=settings.worker_name,
+        host=settings.worker_host,
+        port=settings.worker_port,
         cpuCores=settings.cpu_cores,
         ramGb=settings.ram_gb,
         gpu=settings.gpu,
         vramGb=settings.vram_gb,
+        supportedModels=settings.supported_model_list(),
+        currentLoad=0,
+        maxConcurrentTasks=settings.max_concurrent_tasks,
     )
 
+
+async def register_worker_with_backend() -> WorkerNode:
+    global worker_id
+    global worker_node
+    global worker_last_message
+    global worker_last_status
+
+    async with registration_lock:
+        if worker_id is not None and worker_node is not None:
+            return worker_node
+
+        client = CoordinatorClient(settings)
+        registered_worker = await client.register_worker(build_worker_registration_request())
+
+        worker_id = registered_worker.id
+        worker_node = registered_worker
+        worker_last_status = "REGISTERED"
+        worker_last_message = f"Registered worker {registered_worker.name}."
+
+        return registered_worker
+
+
+async def ensure_worker_registered() -> WorkerNode:
+    while True:
+        try:
+            return await register_worker_with_backend()
+        except CoordinatorClientError as error:
+            set_worker_error(f"Worker registration failed: {error}")
+            await asyncio.sleep(settings.registration_retry_seconds)
+
+
+async def heartbeat_loop() -> None:
+    global worker_id
+    global worker_node
+    global worker_last_message
+    global worker_last_status
+
     client = CoordinatorClient(settings)
-    return await client.register_node(request)
+
+    while True:
+        await ensure_worker_registered()
+
+        if worker_id is not None:
+            try:
+                worker_node = await client.send_heartbeat(worker_id)
+                worker_last_status = "HEARTBEAT"
+                worker_last_message = "Heartbeat sent."
+            except CoordinatorClientError as error:
+                set_worker_error(f"Heartbeat failed: {error}")
+
+                if "404" in str(error):
+                    worker_id = None
+                    worker_node = None
+
+        await asyncio.sleep(settings.heartbeat_interval_seconds)
 
 
-@app.post("/worker/register", response_model=MachineNode)
-async def register_worker() -> MachineNode:
-    global worker_loop_node_id
+async def task_polling_loop() -> None:
+    while True:
+        await ensure_worker_registered()
+        cleanup_finished_processing_tasks()
 
-    try:
-        node = await register_node_with_coordinator()
-        worker_loop_node_id = node.id
-        return node
-    except CoordinatorClientError as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        if worker_id is not None:
+            await fill_available_task_slots(worker_id)
+
+        await asyncio.sleep(settings.poll_interval_seconds)
 
 
-@app.post("/worker/heartbeat/{node_id}", response_model=MachineNode)
-async def send_worker_heartbeat(node_id: str) -> MachineNode:
+async def fill_available_task_slots(current_worker_id: str) -> None:
     client = CoordinatorClient(settings)
 
-    try:
-        return await client.send_heartbeat(node_id)
-    except CoordinatorClientError as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+    while len(active_processing_tasks) < settings.max_concurrent_tasks:
+        try:
+            task = await client.get_next_task(current_worker_id)
+        except CoordinatorClientError as error:
+            set_worker_error(f"Task polling failed: {error}")
+            return
+
+        if task is None:
+            set_worker_idle()
+            return
+
+        processing_task = asyncio.create_task(process_worker_task(task, current_worker_id))
+        active_processing_tasks.add(processing_task)
+        cleanup_finished_processing_tasks()
+
+
+async def process_worker_task(task: TaskResponse, current_worker_id: str) -> None:
+    result = await handle_task(task, current_worker_id)
+
+    global worker_last_status
+    global worker_last_message
+    global worker_last_task_id
+
+    worker_last_status = result.status
+    worker_last_message = result.message
+    worker_last_task_id = result.taskId
 
 
 async def process_one_task_for_node(node_id: str) -> RunOnceResponse:
     client = CoordinatorClient(settings)
+    task = await client.get_next_task(node_id)
 
-    tasks = await client.get_tasks()
-
-    next_task = next(
-        (
-            task
-            for task in tasks
-            if task.status.upper() in {"ASSIGNED", "RUNNING"}
-            and task.assignedNodeId == node_id
-        ),
-        None,
-    )
-
-    if next_task is None:
+    if task is None:
         return RunOnceResponse(
             status="IDLE",
-            message="No assigned or running task found for this node.",
+            message="No queued task available for this worker.",
         )
 
-    if next_task.status.upper() == "ASSIGNED":
-        task_to_complete = await client.start_task(next_task.id, node_id)
-    else:
-        task_to_complete = next_task
+    return await handle_task(task, node_id)
 
+
+async def handle_task(task: TaskResponse, current_worker_id: str) -> RunOnceResponse:
+    client = CoordinatorClient(settings)
     started_at = datetime.now(timezone.utc)
     timer_start = perf_counter()
 
     try:
-        ai_engine = AiEngine(settings)
-        result = await ai_engine.generate_response(task_to_complete)
+        started_task = await client.mark_task_started(task.id)
 
-        completed_task = await client.complete_task(
-            task_to_complete.id,
-            result,
-        )
+        ai_engine = AiEngine(settings)
+        result = await ai_engine.generate_response(started_task)
+
+        completed_task = await client.complete_task(started_task.id, result)
 
         completed_at = datetime.now(timezone.utc)
         duration_ms = int((perf_counter() - timer_start) * 1000)
@@ -152,9 +238,9 @@ async def process_one_task_for_node(node_id: str) -> RunOnceResponse:
         worker_execution_history.append(
             WorkerExecutionRecord(
                 taskId=completed_task.id,
-                nodeId=node_id,
-                prompt=task_to_complete.prompt,
-                taskType=task_to_complete.taskType,
+                nodeId=current_worker_id,
+                prompt=started_task.prompt,
+                taskType=started_task.taskType,
                 status=completed_task.status,
                 startedAt=started_at.isoformat(),
                 completedAt=completed_at.isoformat(),
@@ -166,7 +252,7 @@ async def process_one_task_for_node(node_id: str) -> RunOnceResponse:
 
         return RunOnceResponse(
             status="COMPLETED",
-            message="Task started and completed by Python worker.",
+            message="Task completed by Python worker.",
             taskId=completed_task.id,
             taskStatus=completed_task.status,
         )
@@ -174,23 +260,52 @@ async def process_one_task_for_node(node_id: str) -> RunOnceResponse:
     except Exception as error:
         completed_at = datetime.now(timezone.utc)
         duration_ms = int((perf_counter() - timer_start) * 1000)
+        error_message = str(error)
+
+        try:
+            await client.fail_task(task.id, error_message)
+        except CoordinatorClientError as coordinator_error:
+            error_message = f"{error_message}; failed to report task failure: {coordinator_error}"
 
         worker_execution_history.append(
             WorkerExecutionRecord(
-                taskId=task_to_complete.id,
-                nodeId=node_id,
-                prompt=task_to_complete.prompt,
-                taskType=task_to_complete.taskType,
+                taskId=task.id,
+                nodeId=current_worker_id,
+                prompt=task.prompt,
+                taskType=task.taskType,
                 status="FAILED",
                 startedAt=started_at.isoformat(),
                 completedAt=completed_at.isoformat(),
                 durationMs=duration_ms,
                 resultPreview=None,
-                errorMessage=str(error),
+                errorMessage=error_message,
             )
         )
 
-        raise
+        return RunOnceResponse(
+            status="FAILED",
+            message=error_message,
+            taskId=task.id,
+            taskStatus="FAILED",
+        )
+
+
+@app.post("/worker/register", response_model=WorkerNode)
+async def register_worker() -> WorkerNode:
+    try:
+        return await register_worker_with_backend()
+    except CoordinatorClientError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+
+@app.post("/worker/heartbeat/{node_id}", response_model=WorkerNode)
+async def send_worker_heartbeat(node_id: str) -> WorkerNode:
+    client = CoordinatorClient(settings)
+
+    try:
+        return await client.send_heartbeat(node_id)
+    except CoordinatorClientError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
 
 
 @app.post("/worker/run-once/{node_id}", response_model=RunOnceResponse)
@@ -201,110 +316,38 @@ async def run_one_task(node_id: str) -> RunOnceResponse:
         raise HTTPException(status_code=502, detail=str(error)) from error
 
 
-async def auto_worker_loop(node_id: str) -> None:
-    global worker_last_status
-    global worker_last_message
-    global worker_last_task_id
-
-    client = CoordinatorClient(settings)
-
-    try:
-        while worker_loop_running.get(node_id, False):
-            try:
-                await client.send_heartbeat(node_id)
-
-                result = await process_one_task_for_node(node_id)
-
-                worker_last_status = result.status
-                worker_last_message = result.message
-                worker_last_task_id = result.taskId
-
-            except Exception as error:
-                worker_last_status = "ERROR"
-                worker_last_message = str(error)
-                worker_last_task_id = None
-
-            await asyncio.sleep(settings.poll_interval_seconds)
-
-    except asyncio.CancelledError:
-        worker_last_status = "STOPPED"
-        worker_last_message = f"Auto worker loop stopped for node {node_id}."
-        raise
-
-
 @app.post("/worker/start-auto/{node_id}", response_model=WorkerAutoStatusResponse)
 async def start_auto_worker(node_id: str) -> WorkerAutoStatusResponse:
-    global worker_last_status
-    global worker_last_message
-
-    existing_task = worker_loop_tasks.get(node_id)
-
-    if existing_task is not None and not existing_task.done():
-        return WorkerAutoStatusResponse(
-            running=True,
-            nodeId=node_id,
-            pollIntervalSeconds=settings.poll_interval_seconds,
-            lastStatus=worker_last_status,
-            lastMessage="Auto worker is already running for this node.",
-            lastTaskId=worker_last_task_id,
-        )
-
-    worker_loop_running[node_id] = True
-    worker_last_status = "STARTED"
-    worker_last_message = f"Auto worker loop started for node {node_id}."
-
-    worker_loop_tasks[node_id] = asyncio.create_task(auto_worker_loop(node_id))
-
     return WorkerAutoStatusResponse(
         running=True,
         nodeId=node_id,
+        workerId=worker_id,
         pollIntervalSeconds=settings.poll_interval_seconds,
         lastStatus=worker_last_status,
-        lastMessage=worker_last_message,
+        lastMessage="Auto worker starts automatically when the service starts.",
         lastTaskId=worker_last_task_id,
     )
 
 
 @app.post("/worker/stop-auto/{node_id}", response_model=WorkerAutoStatusResponse)
 async def stop_auto_worker(node_id: str) -> WorkerAutoStatusResponse:
-    global worker_last_status
-    global worker_last_message
-
-    worker_loop_running[node_id] = False
-
-    task = worker_loop_tasks.get(node_id)
-
-    if task is not None and not task.done():
-        task.cancel()
-
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-
-    worker_loop_tasks.pop(node_id, None)
-
-    worker_last_status = "STOPPED"
-    worker_last_message = f"Auto worker loop stopped for node {node_id}."
-
     return WorkerAutoStatusResponse(
-        running=False,
+        running=True,
         nodeId=node_id,
+        workerId=worker_id,
         pollIntervalSeconds=settings.poll_interval_seconds,
         lastStatus=worker_last_status,
-        lastMessage=worker_last_message,
+        lastMessage="Auto worker is managed by the service lifecycle.",
         lastTaskId=worker_last_task_id,
     )
 
 
 @app.get("/worker/status/{node_id}", response_model=WorkerAutoStatusResponse)
 def get_worker_status(node_id: str) -> WorkerAutoStatusResponse:
-    task = worker_loop_tasks.get(node_id)
-    is_running = task is not None and not task.done()
-
     return WorkerAutoStatusResponse(
-        running=is_running,
+        running=worker_id is not None,
         nodeId=node_id,
+        workerId=worker_id,
         pollIntervalSeconds=settings.poll_interval_seconds,
         lastStatus=worker_last_status,
         lastMessage=worker_last_message,
@@ -321,3 +364,26 @@ def get_worker_executions() -> list[WorkerExecutionRecord]:
 def clear_worker_executions() -> dict[str, str]:
     worker_execution_history.clear()
     return {"message": "Worker execution history cleared."}
+
+
+def cleanup_finished_processing_tasks() -> None:
+    finished_tasks = {task for task in active_processing_tasks if task.done()}
+    active_processing_tasks.difference_update(finished_tasks)
+
+
+def set_worker_idle() -> None:
+    global worker_last_status
+    global worker_last_message
+
+    worker_last_status = "IDLE"
+    worker_last_message = "No queued task available."
+
+
+def set_worker_error(message: str) -> None:
+    global worker_last_status
+    global worker_last_message
+    global worker_last_task_id
+
+    worker_last_status = "ERROR"
+    worker_last_message = message
+    worker_last_task_id = None

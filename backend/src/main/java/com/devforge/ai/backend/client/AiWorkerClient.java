@@ -1,7 +1,7 @@
 package com.devforge.ai.backend.client;
 
 import com.devforge.ai.backend.model.AiTask;
-import com.devforge.ai.backend.model.MachineNode;
+import com.devforge.ai.backend.model.WorkerNode;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -10,7 +10,7 @@ public class AiWorkerClient {
 
     private final RestClient restClient = RestClient.create();
 
-    public AiWorkerResponse processTask(MachineNode node, AiTask task) {
+    public AiWorkerResponse processTask(WorkerNode node, AiTask task) {
     	String url = "http://" + node.getHost() + ":" + node.getPort()
         + "/worker/run-once/" + node.getId();
 

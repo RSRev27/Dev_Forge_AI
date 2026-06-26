@@ -8,9 +8,12 @@ public class AiTask {
 	private final String id;
 	private final String prompt;
 	private final String taskType;
+	private final String requestedModel;
 	private final String preferredNodeId;
+	private String conversationId;
+	private String conversationMode;
 
-	private String assignedNodeId;
+	private String assignedWorkerId;
 	private TaskStatus status;
 	private String result;
 	private String errorMessage;
@@ -20,13 +23,23 @@ public class AiTask {
 	private LocalDateTime updatedAt;
 	private LocalDateTime completedAt;
 
-	public AiTask(String prompt, String taskType, String preferredNodeId) {
+	public AiTask(
+			String prompt,
+			String taskType,
+			String requestedModel,
+			String preferredNodeId,
+			String conversationId,
+			String conversationMode
+	) {
 		LocalDateTime now = LocalDateTime.now();
 
 		this.id = UUID.randomUUID().toString();
 		this.prompt = prompt;
 		this.taskType = taskType;
+		this.requestedModel = requestedModel;
 		this.preferredNodeId = preferredNodeId;
+		this.conversationId = conversationId;
+		this.conversationMode = conversationMode == null ? "NEW_CHAT" : conversationMode;
 		this.status = TaskStatus.QUEUED;
 		this.createdAt = now;
 		this.updatedAt = now;
@@ -38,9 +51,20 @@ public class AiTask {
 		this.updatedAt = this.startedAt;
 	}
 
-	public void assignToNode(String nodeId) {
-		this.assignedNodeId = nodeId;
+	public void assignToWorker(String workerId) {
+		this.assignedWorkerId = workerId;
 		this.status = TaskStatus.ASSIGNED;
+		this.updatedAt = LocalDateTime.now();
+	}
+
+	public void assignToNode(String nodeId) {
+		assignToWorker(nodeId);
+	}
+
+	public void requeue() {
+		this.assignedWorkerId = null;
+		this.status = TaskStatus.QUEUED;
+		this.startedAt = null;
 		this.updatedAt = LocalDateTime.now();
 	}
 
@@ -75,12 +99,28 @@ public class AiTask {
 		return taskType;
 	}
 
+	public String getRequestedModel() {
+		return requestedModel;
+	}
+
 	public String getPreferredNodeId() {
 		return preferredNodeId;
 	}
 
+	public String getConversationId() {
+		return conversationId;
+	}
+
+	public String getConversationMode() {
+		return conversationMode;
+	}
+
+	public String getAssignedWorkerId() {
+		return assignedWorkerId;
+	}
+
 	public String getAssignedNodeId() {
-		return assignedNodeId;
+		return assignedWorkerId;
 	}
 
 	public TaskStatus getStatus() {
@@ -111,8 +151,20 @@ public class AiTask {
 		return startedAt;
 	}
 
+	public void setAssignedWorkerId(String assignedWorkerId) {
+		this.assignedWorkerId = assignedWorkerId;
+	}
+
 	public void setAssignedNodeId(String assignedNodeId) {
-		this.assignedNodeId = assignedNodeId;
+		this.assignedWorkerId = assignedNodeId;
+	}
+
+	public void setConversationId(String conversationId) {
+		this.conversationId = conversationId;
+	}
+
+	public void setConversationMode(String conversationMode) {
+		this.conversationMode = conversationMode;
 	}
 
 	public void setStatus(TaskStatus status) {

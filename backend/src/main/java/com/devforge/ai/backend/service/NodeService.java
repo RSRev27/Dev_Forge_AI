@@ -1,75 +1,114 @@
 package com.devforge.ai.backend.service;
 
 import com.devforge.ai.backend.dto.MachineRegistrationRequest;
+import com.devforge.ai.backend.dto.WorkerRegistrationRequest;
 import com.devforge.ai.backend.exception.NodeNotFoundException;
-import com.devforge.ai.backend.model.MachineNode;
+import com.devforge.ai.backend.model.WorkerNode;
+import com.devforge.ai.backend.model.WorkerStatus;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.time.LocalDateTime;
 
 @Service
 public class NodeService {
 
-    private final Map<String, MachineNode> nodes = new ConcurrentHashMap<>();
+    private final Map<String, WorkerNode> workerNodes = new ConcurrentHashMap<>();
 
-    public MachineNode registerNode(MachineRegistrationRequest request) {
-        MachineNode machineNode = new MachineNode();
+    public WorkerNode registerNode(MachineRegistrationRequest request) {
+        WorkerRegistrationRequest workerRequest = new WorkerRegistrationRequest(
+                request.name(),
+                request.host(),
+                request.port(),
+                request.cpuCores(),
+                request.ramGb(),
+                request.gpu(),
+                request.vramGb(),
+                List.of(),
+                0,
+                1
+        );
 
-        machineNode.setName(request.name().trim());
-        machineNode.setHost(request.host().trim());
-        machineNode.setPort(request.port());
-        machineNode.setCpuCores(request.cpuCores());
-        machineNode.setRamGb(request.ramGb());
-        machineNode.setGpu(normalizeGpuName(request.gpu()));
-        machineNode.setVramGb(request.vramGb());
+        return registerWorker(workerRequest);
+    }
 
-        nodes.put(machineNode.getId(), machineNode);
+    public WorkerNode registerWorker(WorkerRegistrationRequest request) {
+        WorkerNode workerNode = new WorkerNode();
 
-        return machineNode;
+        workerNode.setName(request.name().trim());
+        workerNode.setHost(request.host().trim());
+        workerNode.setPort(request.port());
+        workerNode.setCpuCores(request.cpuCores());
+        workerNode.setRamGb(request.ramGb());
+        workerNode.setGpu(normalizeGpuName(request.gpu()));
+        workerNode.setVramGb(request.vramGb());
+        workerNode.setSupportedModels(normalizeSupportedModels(request.supportedModels()));
+        workerNode.setMaxConcurrentTasks(request.maxConcurrentTasks());
+        workerNode.setCurrentLoad(request.currentLoad() == null ? 0 : request.currentLoad());
+        workerNode.setStatus(WorkerStatus.ONLINE);
+
+        workerNodes.put(workerNode.getId(), workerNode);
+
+        return workerNode;
     }
     
-    public void markInactiveNodesOffline(long timeoutSeconds) {
+    public List<String> markInactiveNodesOffline(long timeoutSeconds) {
         LocalDateTime cutoffTime = LocalDateTime.now()
                 .minusSeconds(timeoutSeconds);
 
-        nodes.values()
+        return workerNodes.values()
                 .stream()
                 .filter(node -> node.getLastHeartbeat() != null)
                 .filter(node -> node.getLastHeartbeat().isBefore(cutoffTime))
-                .forEach(MachineNode::markOffline);
+                .peek(WorkerNode::markOffline)
+                .map(WorkerNode::getId)
+                .toList();
     }
 
-    public List<MachineNode> getAllNodes() {
-        return new ArrayList<>(nodes.values());
+    public List<WorkerNode> getAllNodes() {
+        return getAllWorkers();
     }
 
-    public MachineNode getNodeById(String id) {
-        MachineNode machineNode = nodes.get(id);
+    public List<WorkerNode> getAllWorkers() {
+        return workerNodes.values()
+                .stream()
+                .toList();
+    }
 
-        if (machineNode == null) {
+    public WorkerNode getNodeById(String id) {
+        return getWorkerById(id);
+    }
+
+    public WorkerNode getWorkerById(String id) {
+        WorkerNode workerNode = workerNodes.get(id);
+
+        if (workerNode == null) {
             throw new NodeNotFoundException(id);
         }
 
-        return machineNode;
+        return workerNode;
     }
 
-    public MachineNode updateHeartbeat(String id) {
-        MachineNode machineNode = getNodeById(id);
-        machineNode.refreshHeartbeat();
+    public WorkerNode updateHeartbeat(String id) {
+        WorkerNode workerNode = getWorkerById(id);
+        workerNode.refreshHeartbeat();
 
-        return machineNode;
+        return workerNode;
     }
 
     public void deleteNode(String id) {
-        MachineNode removedNode = nodes.remove(id);
+        WorkerNode removedNode = workerNodes.remove(id);
 
         if (removedNode == null) {
             throw new NodeNotFoundException(id);
         }
+    }
+
+    public void updateCurrentLoad(String id, int currentLoad) {
+        WorkerNode workerNode = getWorkerById(id);
+        workerNode.setCurrentLoad(currentLoad);
     }
 
     private String normalizeGpuName(String gpu) {
@@ -78,5 +117,17 @@ public class NodeService {
         }
 
         return gpu.trim();
+    }
+
+    private List<String> normalizeSupportedModels(List<String> supportedModels) {
+        if (supportedModels == null) {
+            return List.of();
+        }
+
+        return supportedModels.stream()
+                .filter(model -> model != null && !model.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
     }
 }
