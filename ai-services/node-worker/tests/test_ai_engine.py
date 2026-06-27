@@ -79,6 +79,71 @@ def test_ai_engine_uses_ollama_chat_and_stores_conversation(monkeypatch) -> None
     }
 
 
+def test_ai_engine_reuses_existing_conversation_history(monkeypatch) -> None:
+    calls: list[list[dict[str, str]]] = []
+
+    class FakeOllamaClient:
+        def __init__(self, base_url: str, model: str, timeout_seconds: int):
+            pass
+
+        async def generate_chat_response(self, messages: list[dict[str, str]]) -> str:
+            calls.append(messages)
+            return "new answer"
+
+    monkeypatch.setattr(ai_engine_module, "OllamaClient", FakeOllamaClient)
+    ai_engine_module.conversation_memory.clear()
+    ai_engine_module.conversation_memory["conversation-1"] = [
+        {"role": "user", "content": "Earlier question"},
+        {"role": "assistant", "content": "Earlier answer"},
+    ]
+    settings = get_settings()
+    settings.llm_provider = "ollama"
+    task = TaskResponse(
+        id="task-2",
+        prompt="Follow up",
+        taskType="CHAT",
+        status="RUNNING",
+        conversationId="conversation-1",
+        conversationMode="SAME_CHAT",
+    )
+
+    result = asyncio.run(AiEngine(settings).generate_response(task))
+
+    assert result == "new answer"
+    assert calls[0][-1] == {"role": "user", "content": "Follow up"}
+    assert len(calls[0]) == 3
+
+
+def test_ai_engine_ollama_success_without_conversation_id(monkeypatch) -> None:
+    calls: list[list[dict[str, str]]] = []
+
+    class FakeOllamaClient:
+        def __init__(self, base_url: str, model: str, timeout_seconds: int):
+            pass
+
+        async def generate_chat_response(self, messages: list[dict[str, str]]) -> str:
+            calls.append(messages)
+            return "standalone answer"
+
+    monkeypatch.setattr(ai_engine_module, "OllamaClient", FakeOllamaClient)
+    ai_engine_module.conversation_memory.clear()
+    settings = get_settings()
+    settings.llm_provider = "ollama"
+    task = TaskResponse(
+        id="task-3",
+        prompt="No stored conversation",
+        taskType="CHAT",
+        status="RUNNING",
+        conversationId=None,
+    )
+
+    result = asyncio.run(AiEngine(settings).generate_response(task))
+
+    assert result == "standalone answer"
+    assert calls[0] == [{"role": "user", "content": "No stored conversation"}]
+    assert ai_engine_module.conversation_memory == {}
+
+
 def test_ai_engine_falls_back_when_ollama_fails(monkeypatch) -> None:
     class FailingOllamaClient:
         def __init__(self, base_url: str, model: str, timeout_seconds: int):
@@ -111,3 +176,19 @@ def test_ai_engine_handles_empty_prompt() -> None:
     result = asyncio.run(AiEngine(settings).generate_response(task))
 
     assert result == "No prompt was provided for this task."
+
+
+def test_ai_engine_returns_generic_chat_response() -> None:
+    settings = get_settings()
+    settings.llm_provider = "rule_based"
+    task = TaskResponse(
+        id="task-1",
+        prompt="Tell me something about local inference",
+        taskType="CHAT",
+        status="RUNNING",
+    )
+
+    result = asyncio.run(AiEngine(settings).generate_response(task))
+
+    assert "temporary DevForge AI worker response" in result
+    assert "local inference" in result

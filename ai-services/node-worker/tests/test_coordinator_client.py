@@ -100,6 +100,54 @@ def test_next_task_allows_no_content(monkeypatch) -> None:
     assert task is None
 
 
+def test_send_heartbeat_maps_worker_response(monkeypatch) -> None:
+    response = httpx.Response(
+        200,
+        json={
+            "id": "worker-1",
+            "name": "worker",
+            "host": "localhost",
+            "port": 8001,
+            "cpuCores": 4,
+            "ramGb": 8,
+            "gpu": "NONE",
+            "vramGb": 0,
+            "supportedModels": ["llama3.2"],
+            "currentLoad": 0,
+            "maxConcurrentTasks": 1,
+            "status": "ONLINE",
+        },
+        request=httpx.Request("POST", "http://backend/api/workers/worker-1/heartbeat"),
+    )
+    calls = install_fake_async_client(monkeypatch, response)
+    client = CoordinatorClient(backend_settings())
+
+    worker = asyncio.run(client.send_heartbeat("worker-1"))
+
+    assert worker.id == "worker-1"
+    assert calls[0]["url"].endswith("/api/workers/worker-1/heartbeat")
+
+
+def test_next_task_maps_task_body(monkeypatch) -> None:
+    response = httpx.Response(
+        200,
+        json={
+            "id": "task-1",
+            "prompt": "hello",
+            "taskType": "CHAT",
+            "status": "ASSIGNED",
+        },
+        request=httpx.Request("POST", "http://backend/api/worker/tasks/next"),
+    )
+    calls = install_fake_async_client(monkeypatch, response)
+    client = CoordinatorClient(backend_settings())
+
+    task = asyncio.run(client.get_next_task("worker-1"))
+
+    assert task.id == "task-1"
+    assert calls[0]["json"] == {"workerId": "worker-1"}
+
+
 def test_register_legacy_node_maps_to_machine_node(monkeypatch) -> None:
     response = httpx.Response(
         201,

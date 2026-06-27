@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from time import perf_counter
 
@@ -13,9 +14,21 @@ from app.models import RunOnceResponse, TaskResponse, WorkerExecutionRecord, Wor
 
 settings = get_settings()
 
+
+@asynccontextmanager
+async def worker_lifespan(_: FastAPI):
+    await start_worker_runtime()
+
+    try:
+        yield
+    finally:
+        await stop_worker_runtime()
+
+
 app = FastAPI(
     title="DevForge AI Node Worker",
     version="0.4.0",
+    lifespan=worker_lifespan,
 )
 
 app.add_middleware(
@@ -60,13 +73,11 @@ class WorkerAutoStatusResponse(BaseModel):
     lastTaskId: str | None = None
 
 
-@app.on_event("startup")
 async def start_worker_runtime() -> None:
     background_tasks.append(asyncio.create_task(heartbeat_loop()))
     background_tasks.append(asyncio.create_task(task_polling_loop()))
 
 
-@app.on_event("shutdown")
 async def stop_worker_runtime() -> None:
     for task in [*background_tasks, *active_processing_tasks]:
         task.cancel()

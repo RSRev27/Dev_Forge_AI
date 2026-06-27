@@ -1,0 +1,8 @@
+{
+  "prompt": "Now give me one practical example based on the previous answer.",
+  "taskType": "CHAT",
+  "requestedModel": "tinyllama",
+  "preferredNodeId": null,
+  "conversationId": "replace-with-existing-conversation-id",
+  "conversationMode": "SAME_CHAT"
+}

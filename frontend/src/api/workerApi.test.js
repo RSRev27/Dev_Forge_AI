@@ -56,4 +56,10 @@ describe('python worker api client', () => {
 
     await expect(workerApi.stopAuto('worker-1')).rejects.toThrow('worker failed')
   })
+
+  it('falls back to status text when the worker returns an empty error body', async () => {
+    fetch.mockResolvedValueOnce(new Response('', { status: 503 }))
+
+    await expect(workerApi.getHistory()).rejects.toThrow('Request failed: 503')
+  })
 })

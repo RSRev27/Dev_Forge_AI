@@ -1,0 +1,8 @@
+{
+  "prompt": "Explain Spring Boot in three beginner-friendly bullet points.",
+  "taskType": "CHAT",
+  "requestedModel": "tinyllama",
+  "preferredNodeId": null,
+  "conversationId": "",
+  "conversationMode": "NEW_CHAT"
+}

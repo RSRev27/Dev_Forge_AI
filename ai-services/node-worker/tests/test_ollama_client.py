@@ -80,6 +80,41 @@ def test_empty_ollama_response_raises(monkeypatch) -> None:
         asyncio.run(client.generate_response("Prompt"))
 
 
+def test_empty_ollama_chat_response_raises(monkeypatch) -> None:
+    response = httpx.Response(
+        200,
+        json={"message": {"content": "  "}},
+        request=httpx.Request("POST", "http://ollama/api/chat"),
+    )
+    install_fake_async_client(monkeypatch, response)
+    client = OllamaClient("http://ollama", "llama3.2", 10)
+
+    with pytest.raises(OllamaClientError):
+        asyncio.run(client.generate_chat_response([{"role": "user", "content": "Hi"}]))
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(
+            500,
+            text="generate failed",
+            request=httpx.Request("POST", "http://ollama/api/generate"),
+        ),
+        httpx.ConnectError(
+            "connection refused",
+            request=httpx.Request("POST", "http://ollama/api/generate"),
+        ),
+    ],
+)
+def test_generate_response_errors_are_wrapped(monkeypatch, response) -> None:
+    install_fake_async_client(monkeypatch, response)
+    client = OllamaClient("http://ollama", "llama3.2", 10)
+
+    with pytest.raises(OllamaClientError):
+        asyncio.run(client.generate_response("Prompt"))
+
+
 @pytest.mark.parametrize(
     "response",
     [

@@ -48,13 +48,30 @@ describe('backend api client', () => {
   })
 
   it('supports legacy node endpoints', async () => {
-    fetch.mockResolvedValueOnce(jsonResponse([]))
+    fetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ id: 'node-1' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'node-1' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
 
     await nodeApi.getAll()
+    await nodeApi.register({ name: 'node' })
+    await nodeApi.heartbeat('node-1')
+    await nodeApi.delete('node-1')
 
     expect(fetch).toHaveBeenCalledWith(
       'http://localhost:8080/api/nodes',
       expect.any(Object),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'http://localhost:8080/api/nodes/register',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      'http://localhost:8080/api/nodes/node-1/heartbeat',
+      expect.objectContaining({ method: 'POST' }),
     )
   })
 
@@ -84,5 +101,45 @@ describe('backend api client', () => {
     fetch.mockResolvedValueOnce(new Response('bad request', { status: 400 }))
 
     await expect(taskApi.getAll()).rejects.toThrow('bad request')
+  })
+
+  it('falls back to a generic backend error when no response body is returned', async () => {
+    fetch.mockResolvedValueOnce(new Response('', { status: 500 }))
+
+    await expect(taskApi.getAll()).rejects.toThrow('API request failed')
+  })
+
+  it('covers task lifecycle and worker heartbeat helpers', async () => {
+    fetch
+      .mockResolvedValueOnce(jsonResponse({ id: 'worker-1' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'task-1', status: 'RUNNING' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'task-1', status: 'COMPLETED' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'task-1', status: 'FAILED' }))
+
+    await workerNodeApi.heartbeat('worker-1')
+    await taskApi.start('task-1', 'worker-1')
+    await taskApi.complete('task-1', 'done')
+    await taskApi.fail('task-1', 'boom')
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'http://localhost:8080/api/workers/worker-1/heartbeat',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'http://localhost:8080/api/tasks/task-1/start',
+      expect.objectContaining({ body: JSON.stringify({ nodeId: 'worker-1' }) }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      'http://localhost:8080/api/tasks/task-1/complete',
+      expect.objectContaining({ body: JSON.stringify({ result: 'done' }) }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      4,
+      'http://localhost:8080/api/tasks/task-1/fail',
+      expect.objectContaining({ body: JSON.stringify({ errorMessage: 'boom' }) }),
+    )
   })
 })

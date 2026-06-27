@@ -22,6 +22,7 @@ class ModelStateTest {
 
         worker.markOffline();
         worker.setCurrentLoad(0);
+        worker.setMaxConcurrentTasks(4);
         assertEquals(WorkerStatus.OFFLINE, worker.getStatus());
     }
 
@@ -34,6 +35,10 @@ class ModelStateTest {
         models.add("tinyllama");
 
         assertEquals(List.of("llama3.2"), worker.getSupportedModels());
+
+        worker.setSupportedModels(null);
+
+        assertEquals(List.of(), worker.getSupportedModels());
     }
 
     @Test
@@ -87,5 +92,63 @@ class ModelStateTest {
         assertEquals(TaskStatus.RUNNING, task.getStatus());
         assertEquals(now, task.getCreatedAt());
         assertEquals(now, task.getUpdatedAt());
+
+        AiTask defaultStatusTask = new AiTask(
+                "id-2",
+                "prompt",
+                "CHAT",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        );
+
+        assertEquals(TaskStatus.QUEUED, defaultStatusTask.getStatus());
+    }
+
+    @Test
+    void aiTaskSettersUpdateMutableState() {
+        LocalDateTime now = LocalDateTime.now();
+        AiTask task = new AiTask("prompt", "CHAT", null, null, "conv", "NEW_CHAT");
+
+        task.setAssignedWorkerId("worker-1");
+        task.setAssignedNodeId("worker-2");
+        task.setConversationId("conversation-2");
+        task.setConversationMode("SAME_CHAT");
+        task.setStatus(TaskStatus.FAILED);
+        task.setResult("answer");
+        task.setErrorMessage("boom");
+        task.setStartedAt(now);
+        task.setUpdatedAt(now.plusSeconds(1));
+        task.setCompletedAt(now.plusSeconds(2));
+
+        assertEquals("worker-2", task.getAssignedWorkerId());
+        assertEquals("conversation-2", task.getConversationId());
+        assertEquals("SAME_CHAT", task.getConversationMode());
+        assertEquals(TaskStatus.FAILED, task.getStatus());
+        assertEquals("answer", task.getResult());
+        assertEquals("boom", task.getErrorMessage());
+        assertEquals(now, task.getStartedAt());
+        assertEquals(now.plusSeconds(1), task.getUpdatedAt());
+        assertEquals(now.plusSeconds(2), task.getCompletedAt());
+    }
+
+    @Test
+    void legacyNodeStatusAndMachineNodeRemainAvailable() {
+        assertArrayEquals(new NodeStatus[]{NodeStatus.ONLINE, NodeStatus.OFFLINE}, NodeStatus.values());
+        assertEquals(NodeStatus.ONLINE, NodeStatus.valueOf("ONLINE"));
+
+        MachineNode machineNode = new MachineNode();
+        machineNode.setName("legacy-node");
+
+        assertEquals("legacy-node", machineNode.getName());
     }
 }

@@ -1,0 +1,15 @@
+{
+  "name": "local-ai-worker",
+  "host": "localhost",
+  "port": 8001,
+  "cpuCores": 8,
+  "ramGb": 16,
+  "gpu": "NONE",
+  "vramGb": 0,
+  "supportedModels": [
+    "llama3.2",
+    "tinyllama"
+  ],
+  "currentLoad": 0,
+  "maxConcurrentTasks": 1
+}

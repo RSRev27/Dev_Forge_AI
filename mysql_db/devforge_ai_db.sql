@@ -128,13 +128,6 @@ CREATE TABLE `worker_execution_history` (
     ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-LOCK TABLES `app_users` WRITE;
-/*!40000 ALTER TABLE `app_users` DISABLE KEYS */;
-INSERT INTO `app_users` (`username`, `password_hash`, `role`)
-VALUES ('admin', UNHEX(SHA2('DevForgeAI@2026', 256)), 'ADMIN');
-/*!40000 ALTER TABLE `app_users` ENABLE KEYS */;
-UNLOCK TABLES;
-
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;
 /*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;

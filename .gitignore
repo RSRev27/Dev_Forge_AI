@@ -78,6 +78,8 @@ desktop.ini
 # =========================
 coverage/
 frontend/coverage/
+.coverage*
+ai-services/node-worker/.coverage*
 
 # =========================
 # Temporary files

@@ -33,6 +33,8 @@ From the project folder:
 
 ```powershell
 cd H:\devforge-ai\Dev_Forge_AI
+copy .env.example .env
+# Edit .env and replace the database password placeholders.
 docker compose up --build
 ```
 
@@ -54,6 +56,8 @@ Reset database and Ollama volumes:
 docker compose down -v
 ```
 
+Use the reset command only when you intentionally want to delete local MySQL/Ollama data. It is also required after changing database usernames or passwords for an already-initialized Compose volume.
+
 ## Run From Any Folder
 
 Use `--project-directory` and `-f` with the absolute project path:
@@ -70,13 +74,13 @@ docker compose --project-directory /path/to/Dev_Forge_AI -f /path/to/Dev_Forge_A
 
 ## Optional Configuration
 
-The compose file has safe defaults. To customize ports, database credentials, worker capacity, or model names:
+The compose file requires database passwords in `.env` and provides safe defaults for non-secret local settings. To customize ports, database credentials, worker capacity, or model names:
 
 ```powershell
 copy .env.example .env
 ```
 
-Then edit `.env`.
+Then edit `.env`. Replace `DEVFORGE_DB_PASSWORD` and `DEVFORGE_DB_ROOT_PASSWORD` before running Docker Compose.
 
 If you want predictable Compose resource names, uncomment `COMPOSE_PROJECT_NAME` in `.env`. Leave it commented when you want Docker Compose to derive a project name from the folder.
 
@@ -87,6 +91,8 @@ Default ports:
 - Python worker: `8001`
 - Ollama: `11434`
 - MySQL host port: `3307`
+
+Docker Compose binds these ports to `127.0.0.1` by default so the unauthenticated local development stack is not exposed to your network.
 
 MySQL uses host port `3307` by default to avoid conflicts with local MySQL on `3306`. Inside Docker, the backend still connects to `mysql:3306`.
 
@@ -115,6 +121,13 @@ curl http://localhost:8080/api/workers
 curl http://localhost:8080/api/tasks
 ```
 
+## Documentation And Samples
+
+- Architecture: `docs/architecture.md`
+- API design and curl examples: `docs/api-design.md`
+- Testing and security notes: `docs/testing-and-security.md`
+- Reusable JSON request bodies: `sample-input/`
+
 ## Local Development Commands
 
 Backend:
@@ -128,7 +141,8 @@ Python worker:
 
 ```powershell
 cd ai-services\node-worker
-..\.venv\Scripts\python.exe -m pytest
+$env:COVERAGE_FILE='.coverage.local'
+& ..\.venv\Scripts\python.exe -m pytest
 ```
 
 Frontend:

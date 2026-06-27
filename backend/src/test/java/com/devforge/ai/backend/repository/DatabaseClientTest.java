@@ -15,6 +15,14 @@ class DatabaseClientTest {
     }
 
     @Test
+    void nullConfigurationDisablesDatabase() {
+        DatabaseClient client = new DatabaseClient(null, null, null);
+
+        assertFalse(client.isEnabled());
+        assertThrows(IllegalStateException.class, client::getConnection);
+    }
+
+    @Test
     void invalidUrlReportsConnectionFailure() {
         DatabaseClient client = new DatabaseClient("jdbc:not-a-real-driver://localhost", "user", "password");
 

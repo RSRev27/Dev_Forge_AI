@@ -1,0 +1,50 @@
+package com.devforge.ai.backend.repository;
+
+import com.devforge.ai.backend.model.AiTask;
+import com.devforge.ai.backend.model.WorkerNode;
+import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+class RepositoryErrorHandlingTest {
+
+    @Test
+    void taskRepositoryWrapsSqlExceptions() throws Exception {
+        DatabaseClient databaseClient = failingDatabaseClient();
+        TaskDatabaseRepository repository = new TaskDatabaseRepository(databaseClient);
+        AiTask task = new AiTask("prompt", "CHAT", null, null, null, "NEW_CHAT");
+
+        assertThrows(IllegalStateException.class, () -> repository.save(task));
+        assertThrows(IllegalStateException.class, repository::findAll);
+        assertThrows(IllegalStateException.class, () -> repository.findById("task-1"));
+    }
+
+    @Test
+    void workerRepositoryWrapsSqlExceptions() throws Exception {
+        DatabaseClient databaseClient = failingDatabaseClient();
+        WorkerDatabaseRepository repository = new WorkerDatabaseRepository(databaseClient);
+        WorkerNode worker = new WorkerNode();
+
+        assertThrows(IllegalStateException.class, () -> repository.save(worker));
+        assertThrows(IllegalStateException.class, repository::getAllWorkers);
+        assertThrows(IllegalStateException.class, () -> repository.findById("worker-1"));
+        assertThrows(IllegalStateException.class, () -> repository.deleteById("worker-1"));
+        assertThrows(IllegalStateException.class, () -> repository.markInactiveWorkersOffline(java.time.LocalDateTime.now()));
+    }
+
+    private DatabaseClient failingDatabaseClient() throws SQLException {
+        Connection connection = mock(Connection.class);
+        when(connection.prepareStatement(anyString())).thenThrow(new SQLException("database failed"));
+
+        DatabaseClient databaseClient = mock(DatabaseClient.class);
+        when(databaseClient.isEnabled()).thenReturn(true);
+        when(databaseClient.getConnection()).thenReturn(connection);
+
+        return databaseClient;
+    }
+}

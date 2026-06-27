@@ -3,12 +3,12 @@ services:
     image: mysql:8.0
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: "${DEVFORGE_DB_ROOT_PASSWORD:-DevForgeRoot@2026}"
+      MYSQL_ROOT_PASSWORD: "${DEVFORGE_DB_ROOT_PASSWORD:?Set DEVFORGE_DB_ROOT_PASSWORD in .env}"
       MYSQL_DATABASE: "${DEVFORGE_DB_NAME:-devforge_ai}"
       MYSQL_USER: "${DEVFORGE_DB_USER:-devforge_ai_user}"
-      MYSQL_PASSWORD: "${DEVFORGE_DB_PASSWORD:-DevForgeAI@2026}"
+      MYSQL_PASSWORD: "${DEVFORGE_DB_PASSWORD:?Set DEVFORGE_DB_PASSWORD in .env}"
     ports:
-      - "${DEVFORGE_MYSQL_PORT:-3307}:3306"
+      - "127.0.0.1:${DEVFORGE_MYSQL_PORT:-3307}:3306"
     volumes:
       - devforge-ai-mysql-data:/var/lib/mysql
       - ./mysql_db/devforge_ai_db.sql:/docker-entrypoint-initdb.d/devforge_ai_db.sql:ro
@@ -24,11 +24,11 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     ports:
-      - "${DEVFORGE_BACKEND_PORT:-8080}:8080"
+      - "127.0.0.1:${DEVFORGE_BACKEND_PORT:-8080}:8080"
     environment:
       SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/${DEVFORGE_DB_NAME:-devforge_ai}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
       SPRING_DATASOURCE_USERNAME: "${DEVFORGE_DB_USER:-devforge_ai_user}"
-      SPRING_DATASOURCE_PASSWORD: "${DEVFORGE_DB_PASSWORD:-DevForgeAI@2026}"
+      SPRING_DATASOURCE_PASSWORD: "${DEVFORGE_DB_PASSWORD:?Set DEVFORGE_DB_PASSWORD in .env}"
       DEVFORGE_NODES_HEARTBEAT_TIMEOUT_SECONDS: "${DEVFORGE_HEARTBEAT_TIMEOUT_SECONDS:-60}"
       DEVFORGE_NODES_HEALTH_CHECK_INTERVAL_MS: "${DEVFORGE_HEALTH_CHECK_INTERVAL_MS:-5000}"
       DEVFORGE_TASKS_ASSIGNMENT_CHECK_INTERVAL_MS: "${DEVFORGE_TASK_ASSIGNMENT_INTERVAL_MS:-5000}"
@@ -40,7 +40,7 @@ services:
     image: "${DEVFORGE_OLLAMA_IMAGE:-ollama/ollama:latest}"
     restart: unless-stopped
     ports:
-      - "${DEVFORGE_OLLAMA_PORT:-11434}:11434"
+      - "127.0.0.1:${DEVFORGE_OLLAMA_PORT:-11434}:11434"
     volumes:
       - devforge-ai-ollama-data:/root/.ollama
 
@@ -62,7 +62,7 @@ services:
       DEFAULT_MODEL: "${DEVFORGE_DEFAULT_MODEL:-llama3.2}"
       OLLAMA_BASE_URL: "http://ollama:11434"
     ports:
-      - "${DEVFORGE_WORKER_PORT:-8001}:8001"
+      - "127.0.0.1:${DEVFORGE_WORKER_PORT:-8001}:8001"
     depends_on:
       - backend
       - ollama
@@ -75,7 +75,7 @@ services:
       VITE_API_BASE_URL: "http://localhost:${DEVFORGE_BACKEND_PORT:-8080}"
       VITE_WORKER_API_BASE_URL: "http://localhost:${DEVFORGE_WORKER_PORT:-8001}"
     ports:
-      - "${DEVFORGE_FRONTEND_PORT:-5173}:5173"
+      - "127.0.0.1:${DEVFORGE_FRONTEND_PORT:-5173}:5173"
     depends_on:
       - backend
       - ai-worker
