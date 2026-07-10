@@ -18,6 +18,7 @@ class CoordinatorClient:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.base_url = settings.backend_base_url.rstrip("/")
+        self.headers = self._build_headers()
 
     async def register_worker(self, request: WorkerRegistrationRequest) -> WorkerNode:
         body = await self._request_json(
@@ -105,7 +106,12 @@ class CoordinatorClient:
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.request(method, url, json=json)
+                response = await client.request(
+                    method,
+                    url,
+                    json=json,
+                    headers=self.headers,
+                )
 
                 if allow_no_content and response.status_code == 204:
                     return None
@@ -123,3 +129,11 @@ class CoordinatorClient:
             raise CoordinatorClientError(
                 f"Could not connect to coordinator: {error}"
             ) from error
+
+    def _build_headers(self) -> dict[str, str]:
+        api_key = (self.settings.api_key or "").strip()
+
+        if not api_key:
+            return {}
+
+        return {"X-DevForge-Api-Key": api_key}

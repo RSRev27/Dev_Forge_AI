@@ -19,8 +19,19 @@ class FakeRequestClient:
     async def __aexit__(self, exc_type, exc, traceback):
         return None
 
-    async def request(self, method: str, url: str, json: dict | None = None):
-        self.calls.append({"method": method, "url": url, "json": json})
+    async def request(
+        self,
+        method: str,
+        url: str,
+        json: dict | None = None,
+        headers: dict[str, str] | None = None,
+    ):
+        self.calls.append({
+            "method": method,
+            "url": url,
+            "json": json,
+            "headers": headers,
+        })
 
         if isinstance(self.response, Exception):
             raise self.response
@@ -85,6 +96,23 @@ def test_register_worker_posts_expected_payload(monkeypatch) -> None:
     assert calls[0]["method"] == "POST"
     assert calls[0]["url"] == "http://backend/api/workers/register"
     assert calls[0]["json"]["supportedModels"] == ["llama3.2"]
+    assert calls[0]["headers"] == {}
+
+
+def test_configured_api_key_is_sent_to_backend(monkeypatch) -> None:
+    response = httpx.Response(
+        200,
+        json=[],
+        request=httpx.Request("GET", "http://backend/api/tasks"),
+    )
+    calls = install_fake_async_client(monkeypatch, response)
+    settings = backend_settings()
+    settings.api_key = "secret-key"
+    client = CoordinatorClient(settings)
+
+    asyncio.run(client.get_tasks())
+
+    assert calls[0]["headers"] == {"X-DevForge-Api-Key": "secret-key"}
 
 
 def test_next_task_allows_no_content(monkeypatch) -> None:

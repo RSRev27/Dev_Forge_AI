@@ -19,7 +19,7 @@ public class CorsConfig {
                                 "http://127.0.0.1:5173"
                         )
                         .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                        .allowedHeaders("*");
+                        .allowedHeaders("Content-Type", "X-DevForge-Api-Key");
             }
         };
     }

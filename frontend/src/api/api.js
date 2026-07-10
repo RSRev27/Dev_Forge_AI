@@ -1,13 +1,24 @@
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8080";
 
+function apiKeyHeaders() {
+  const apiKey = import.meta.env.VITE_DEVFORGE_API_KEY || "";
+
+  return apiKey.trim()
+    ? { "X-DevForge-Api-Key": apiKey.trim() }
+    : {};
+}
+
 async function request(path, options = {}) {
+  const { headers, ...requestOptions } = options;
+
   const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...requestOptions,
     headers: {
       "Content-Type": "application/json",
-      ...(options.headers || {}),
+      ...apiKeyHeaders(),
+      ...(headers || {}),
     },
-    ...options,
   });
 
   if (!response.ok) {

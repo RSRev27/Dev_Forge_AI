@@ -11,8 +11,13 @@ FROM eclipse-temurin:17-jre
 
 WORKDIR /app
 
-COPY --from=build /workspace/target/backend-0.0.1-SNAPSHOT.jar app.jar
+RUN groupadd --system devforge \
+    && useradd --system --gid devforge --home-dir /app --shell /usr/sbin/nologin devforge
+
+COPY --from=build --chown=devforge:devforge /workspace/target/backend-0.0.1-SNAPSHOT.jar app.jar
 
 EXPOSE 8080
+
+USER devforge
 
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

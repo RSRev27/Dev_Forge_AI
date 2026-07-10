@@ -6,6 +6,7 @@ def test_settings_support_environment_aliases(monkeypatch) -> None:
     monkeypatch.setenv("NODE_NAME", "alias-worker")
     monkeypatch.setenv("NODE_HOST", "worker")
     monkeypatch.setenv("NODE_PORT", "9001")
+    monkeypatch.setenv("DEVFORGE_API_KEY", "secret-key")
     monkeypatch.setenv("OLLAMA_MODEL", "tinyllama")
     monkeypatch.setenv("SUPPORTED_MODELS", "llama3.2, tinyllama, ")
 
@@ -17,6 +18,7 @@ def test_settings_support_environment_aliases(monkeypatch) -> None:
     assert settings.node_name == "alias-worker"
     assert settings.node_host == "worker"
     assert settings.node_port == 9001
+    assert settings.api_key == "secret-key"
     assert settings.ollama_model == "tinyllama"
     assert settings.supported_model_list() == ["llama3.2", "tinyllama"]
 

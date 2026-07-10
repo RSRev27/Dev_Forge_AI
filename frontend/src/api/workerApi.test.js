@@ -16,6 +16,7 @@ describe('python worker api client', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
 
   it('starts auto worker mode', async () => {
@@ -48,6 +49,22 @@ describe('python worker api client', () => {
       2,
       'http://localhost:8001/worker/executions',
       expect.any(Object),
+    )
+  })
+
+  it('sends the API key header when configured', async () => {
+    vi.stubEnv('VITE_DEVFORGE_API_KEY', ' worker-secret ')
+    fetch.mockResolvedValueOnce(jsonResponse({ running: true }))
+
+    await workerApi.getStatus('worker-1')
+
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:8001/worker/status/worker-1',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          'X-DevForge-Api-Key': 'worker-secret',
+        }),
+      }),
     )
   })
 

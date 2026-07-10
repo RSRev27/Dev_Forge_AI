@@ -8,7 +8,11 @@ from app.coordinator_client import CoordinatorClientError
 from app.models import RunOnceResponse, TaskResponse, WorkerNode
 
 
-def app_request(method: str, path: str) -> httpx.Response:
+def app_request(
+    method: str,
+    path: str,
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
     async def send_request() -> httpx.Response:
         transport = httpx.ASGITransport(app=worker_main.app)
 
@@ -16,7 +20,7 @@ def app_request(method: str, path: str) -> httpx.Response:
             transport=transport,
             base_url="http://testserver",
         ) as client:
-            return await client.request(method, path)
+            return await client.request(method, path, headers=headers)
 
     return asyncio.run(send_request())
 
@@ -115,6 +119,38 @@ def test_status_and_execution_history_endpoints() -> None:
     assert status_response.json()["running"] is True
     assert history_response.status_code == 200
     assert history_response.json() == []
+
+
+def test_worker_api_key_middleware_protects_control_routes() -> None:
+    worker_main.settings.api_key = "secret-key"
+
+    try:
+        rejected = app_request("GET", "/worker/status/worker-1")
+        wrong_key = app_request(
+            "GET",
+            "/worker/status/worker-1",
+            headers={worker_main.API_KEY_HEADER: "wrong-key"},
+        )
+        accepted = app_request(
+            "GET",
+            "/worker/status/worker-1",
+            headers={worker_main.API_KEY_HEADER: " secret-key "},
+        )
+        health = app_request("GET", "/health")
+        preflight = app_request("OPTIONS", "/worker/status/worker-1")
+
+        assert rejected.status_code == 401
+        assert wrong_key.status_code == 401
+        assert rejected.json()["error"] == "Missing or invalid API key"
+        assert accepted.status_code == 200
+        assert accepted.headers["x-content-type-options"] == "nosniff"
+        assert accepted.headers["x-frame-options"] == "DENY"
+        assert accepted.headers["referrer-policy"] == "no-referrer"
+        assert accepted.headers["cache-control"] == "no-store"
+        assert health.status_code == 200
+        assert preflight.status_code != 401
+    finally:
+        worker_main.settings.api_key = ""
 
 
 def test_handle_task_success_records_execution(monkeypatch) -> None:

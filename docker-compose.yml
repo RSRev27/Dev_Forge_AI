@@ -23,12 +23,17 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
       - "127.0.0.1:${DEVFORGE_BACKEND_PORT:-8080}:8080"
     environment:
       SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/${DEVFORGE_DB_NAME:-devforge_ai}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
       SPRING_DATASOURCE_USERNAME: "${DEVFORGE_DB_USER:-devforge_ai_user}"
       SPRING_DATASOURCE_PASSWORD: "${DEVFORGE_DB_PASSWORD:?Set DEVFORGE_DB_PASSWORD in .env}"
+      DEVFORGE_API_KEY: "${DEVFORGE_API_KEY:?Set DEVFORGE_API_KEY in .env}"
       DEVFORGE_NODES_HEARTBEAT_TIMEOUT_SECONDS: "${DEVFORGE_HEARTBEAT_TIMEOUT_SECONDS:-60}"
       DEVFORGE_NODES_HEALTH_CHECK_INTERVAL_MS: "${DEVFORGE_HEALTH_CHECK_INTERVAL_MS:-5000}"
       DEVFORGE_TASKS_ASSIGNMENT_CHECK_INTERVAL_MS: "${DEVFORGE_TASK_ASSIGNMENT_INTERVAL_MS:-5000}"
@@ -48,8 +53,13 @@ services:
     build:
       context: ./ai-services/node-worker
       dockerfile: Dockerfile
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
       BACKEND_BASE_URL: "http://backend:8080"
+      DEVFORGE_API_KEY: "${DEVFORGE_API_KEY:?Set DEVFORGE_API_KEY in .env}"
       WORKER_NAME: "${DEVFORGE_WORKER_NAME:-docker-ai-worker}"
       WORKER_HOST: "ai-worker"
       WORKER_PORT: "8001"
@@ -71,9 +81,14 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
       VITE_API_BASE_URL: "http://localhost:${DEVFORGE_BACKEND_PORT:-8080}"
       VITE_WORKER_API_BASE_URL: "http://localhost:${DEVFORGE_WORKER_PORT:-8001}"
+      VITE_DEVFORGE_API_KEY: "${DEVFORGE_API_KEY:?Set DEVFORGE_API_KEY in .env}"
     ports:
       - "127.0.0.1:${DEVFORGE_FRONTEND_PORT:-5173}:5173"
     depends_on:

@@ -11,6 +11,10 @@ class Settings(BaseSettings):
         "http://localhost:8080",
         validation_alias=AliasChoices("BACKEND_BASE_URL", "COORDINATOR_URL"),
     )
+    api_key: str = Field(
+        "",
+        validation_alias=AliasChoices("DEVFORGE_API_KEY", "API_KEY"),
+    )
 
     worker_name: str = Field(
         "local-windows-worker",

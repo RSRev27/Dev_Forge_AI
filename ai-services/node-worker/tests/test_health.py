@@ -4,7 +4,11 @@ from app.main import app
 import httpx
 
 
-def app_request(method: str, path: str) -> httpx.Response:
+def app_request(
+    method: str,
+    path: str,
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
     async def send_request() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
 
@@ -12,7 +16,7 @@ def app_request(method: str, path: str) -> httpx.Response:
             transport=transport,
             base_url="http://testserver",
         ) as client:
-            return await client.request(method, path)
+            return await client.request(method, path, headers=headers)
 
     return asyncio.run(send_request())
 

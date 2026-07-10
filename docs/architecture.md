@@ -39,4 +39,6 @@ Task IDs, worker IDs, and conversation IDs are internal platform identifiers. Th
 
 ## Local Security Posture
 
-The Docker Compose stack binds exposed ports to `127.0.0.1` by default. This keeps the unauthenticated local development stack off the LAN. Do not expose these services publicly until authentication, authorization, TLS, and production secret management are added.
+The Docker Compose stack binds exposed ports to `127.0.0.1` by default and requires a shared `DEVFORGE_API_KEY` for backend and worker-control API calls. Custom app containers run as non-root users, drop Linux capabilities, and use `no-new-privileges`. Backend and worker CORS rules are limited to local frontend origins.
+
+This is local hardening, not a complete production security model. Do not expose these services publicly until user authentication, authorization, TLS, rate limiting, key rotation, production secret management, and a completed Java dependency CVE scan are added.

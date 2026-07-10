@@ -34,7 +34,7 @@ From the project folder:
 ```powershell
 cd H:\devforge-ai\Dev_Forge_AI
 copy .env.example .env
-# Edit .env and replace the database password placeholders.
+# Edit .env and replace the database password/API key placeholders.
 docker compose up --build
 ```
 
@@ -80,7 +80,7 @@ The compose file requires database passwords in `.env` and provides safe default
 copy .env.example .env
 ```
 
-Then edit `.env`. Replace `DEVFORGE_DB_PASSWORD` and `DEVFORGE_DB_ROOT_PASSWORD` before running Docker Compose.
+Then edit `.env`. Replace `DEVFORGE_DB_PASSWORD`, `DEVFORGE_DB_ROOT_PASSWORD`, and `DEVFORGE_API_KEY` before running Docker Compose.
 
 If you want predictable Compose resource names, uncomment `COMPOSE_PROJECT_NAME` in `.env`. Leave it commented when you want Docker Compose to derive a project name from the folder.
 
@@ -92,9 +92,15 @@ Default ports:
 - Ollama: `11434`
 - MySQL host port: `3307`
 
-Docker Compose binds these ports to `127.0.0.1` by default so the unauthenticated local development stack is not exposed to your network.
+Docker Compose binds these ports to `127.0.0.1` by default so the local development stack is not exposed to your network. The custom app containers also run as non-root users with dropped Linux capabilities.
 
 MySQL uses host port `3307` by default to avoid conflicts with local MySQL on `3306`. Inside Docker, the backend still connects to `mysql:3306`.
+
+Docker Compose also requires `DEVFORGE_API_KEY`. API clients should send it as:
+
+```text
+X-DevForge-Api-Key: <your DEVFORGE_API_KEY value>
+```
 
 ## Pull The Ollama Model
 
@@ -117,8 +123,8 @@ If you change `DEVFORGE_DEFAULT_MODEL` in `.env`, pull that model too.
 ```powershell
 curl http://localhost:8080/actuator/health
 curl http://localhost:8001/health
-curl http://localhost:8080/api/workers
-curl http://localhost:8080/api/tasks
+curl -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" http://localhost:8080/api/workers
+curl -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" http://localhost:8080/api/tasks
 ```
 
 ## Documentation And Samples

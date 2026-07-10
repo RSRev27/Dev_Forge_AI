@@ -8,8 +8,12 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app ./app
+RUN adduser --system --group --home /app devforge
+
+COPY --chown=devforge:devforge app ./app
 
 EXPOSE 8001
+
+USER devforge
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]

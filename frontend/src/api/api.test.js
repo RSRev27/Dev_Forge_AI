@@ -16,6 +16,7 @@ describe('backend api client', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
 
   it('fetches workers from the backend base url', async () => {
@@ -43,6 +44,22 @@ describe('backend api client', () => {
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify(worker),
+      }),
+    )
+  })
+
+  it('sends the API key header when configured', async () => {
+    vi.stubEnv('VITE_DEVFORGE_API_KEY', ' secret-key ')
+    fetch.mockResolvedValueOnce(jsonResponse([]))
+
+    await workerNodeApi.getAll()
+
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:8080/api/workers',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          'X-DevForge-Api-Key': 'secret-key',
+        }),
       }),
     )
   })

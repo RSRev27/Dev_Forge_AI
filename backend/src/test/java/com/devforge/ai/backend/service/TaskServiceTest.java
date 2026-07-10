@@ -16,6 +16,7 @@ import com.devforge.ai.backend.repository.WorkerDatabaseRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -393,7 +394,7 @@ class TaskServiceTest {
     }
 
     @Test
-    void requeueWorkersHandlesNullMissingAndExplicitWorkerIds() {
+    void requeueWorkersHandlesNullMissingAndExplicitWorkerIds() throws Exception {
         assertDoesNotThrow(() -> taskService.requeueTasksForWorkers(null));
         assertDoesNotThrow(() -> taskService.requeueTasksForWorkers(List.of()));
 
@@ -406,6 +407,11 @@ class TaskServiceTest {
         missingWorkerTask.markRunning();
         AiTask nullWorkerTask = submitTask("Null worker task", "llama3.2");
         nullWorkerTask.setStatus(TaskStatus.ASSIGNED);
+
+        invokeRequeueTasksForWorker(null);
+
+        assertEquals(TaskStatus.RUNNING, workerTask.getStatus());
+        assertEquals(TaskStatus.QUEUED, nullWorkerTask.getStatus());
 
         taskService.requeueTasksForWorkers(List.of(worker.getId()));
         taskService.requeueUnavailableWorkerTasks();
@@ -621,6 +627,12 @@ class TaskServiceTest {
                 null,
                 "NEW_CHAT"
         ));
+    }
+
+    private void invokeRequeueTasksForWorker(String workerId) throws Exception {
+        Method method = TaskService.class.getDeclaredMethod("requeueTasksForWorker", String.class);
+        method.setAccessible(true);
+        method.invoke(taskService, new Object[] { workerId });
     }
 
     private static class FlakyQueuedTask extends AiTask {

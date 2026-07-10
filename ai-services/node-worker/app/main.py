@@ -1,11 +1,13 @@
 import asyncio
+import hmac
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from time import perf_counter
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from starlette.responses import JSONResponse
 
 from app.ai_engine import AiEngine
 from app.config import get_settings
@@ -13,6 +15,7 @@ from app.coordinator_client import CoordinatorClient, CoordinatorClientError
 from app.models import RunOnceResponse, TaskResponse, WorkerExecutionRecord, WorkerNode, WorkerRegistrationRequest
 
 settings = get_settings()
+API_KEY_HEADER = "X-DevForge-Api-Key"
 
 
 @asynccontextmanager
@@ -37,10 +40,46 @@ app.add_middleware(
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", API_KEY_HEADER],
 )
+
+
+@app.middleware("http")
+async def api_key_middleware(request: Request, call_next) -> Response:
+    if should_allow_request_without_api_key(request):
+        response = await call_next(request)
+    elif not api_key_matches(request.headers.get(API_KEY_HEADER)):
+        response = JSONResponse(
+            {"error": "Missing or invalid API key"},
+            status_code=401,
+        )
+    else:
+        response = await call_next(request)
+
+    add_security_headers(response)
+    return response
+
+
+def should_allow_request_without_api_key(request: Request) -> bool:
+    return not settings.api_key.strip() \
+        or request.method.upper() == "OPTIONS" \
+        or request.url.path == "/health"
+
+
+def api_key_matches(provided_api_key: str | None) -> bool:
+    return bool(provided_api_key) and hmac.compare_digest(
+        settings.api_key.strip(),
+        provided_api_key.strip(),
+    )
+
+
+def add_security_headers(response: Response) -> None:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
 
 worker_id: str | None = None
 worker_node: WorkerNode | None = None
