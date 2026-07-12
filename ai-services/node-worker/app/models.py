@@ -56,6 +56,14 @@ class TaskResponse(BaseModel):
     result: str | None = None
     errorMessage: str | None = None
 
+class ConversationDetail(BaseModel):
+    id: str
+    title: str | None = None
+    createdAt: str | None = None
+    updatedAt: str | None = None
+    tasks: list[TaskResponse] = []
+
+
 class RunOnceResponse(BaseModel):
     status: str
     message: str

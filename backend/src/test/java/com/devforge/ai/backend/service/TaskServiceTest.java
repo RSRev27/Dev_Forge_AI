@@ -618,6 +618,55 @@ class TaskServiceTest {
         ));
     }
 
+    @Test
+    void getTasksForConversationReturnsOnlyMatchingTasksOldestFirst() {
+        AiTask other = submitTask("other conversation", null);
+        AiTask first = submitTask("first", null);
+        taskService.submitTask(new TaskSubmissionRequest(
+                "second", "CHAT", null, null, first.getConversationId(), "SAME_CHAT"
+        ));
+
+        List<AiTask> tasks = taskService.getTasksForConversation(first.getConversationId());
+
+        assertEquals(2, tasks.size());
+        assertEquals("first", tasks.get(0).getPrompt());
+        assertEquals("second", tasks.get(1).getPrompt());
+        assertNotEquals(other.getConversationId(), first.getConversationId());
+    }
+
+    @Test
+    void deleteTasksForConversationRemovesOnlyMatchingTasks() {
+        AiTask keep = submitTask("keep me", null);
+        AiTask remove = submitTask("remove me", null);
+
+        taskService.deleteTasksForConversation(remove.getConversationId());
+
+        List<String> remainingIds = taskService.getAllTasks().stream().map(AiTask::getId).toList();
+        assertTrue(remainingIds.contains(keep.getId()));
+        assertFalse(remainingIds.contains(remove.getId()));
+    }
+
+    @Test
+    void requeueTreatsAssignedTaskWithNoWorkerIdAsUnreachable() {
+        AiTask task = submitTask("orphaned assignment", null);
+        task.setStatus(TaskStatus.ASSIGNED);
+        task.setAssignedWorkerId(null);
+
+        taskService.getAllTasks();
+
+        assertEquals(TaskStatus.QUEUED, taskService.getTaskById(task.getId()).getStatus());
+    }
+
+    @Test
+    void deleteTasksForConversationThrowsWhenDatabaseIsEnabled() {
+        TaskDatabaseRepository databaseRepository = mock(TaskDatabaseRepository.class);
+        when(databaseRepository.isEnabled()).thenReturn(true);
+        TaskService databaseTaskService = new TaskService(nodeService, databaseRepository);
+
+        assertThrows(IllegalStateException.class,
+                () -> databaseTaskService.deleteTasksForConversation("conversation-1"));
+    }
+
     private AiTask submitTask(String prompt, String model) {
         return taskService.submitTask(new TaskSubmissionRequest(
                 prompt,

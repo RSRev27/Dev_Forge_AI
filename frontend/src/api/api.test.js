@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nodeApi, taskApi, workerNodeApi } from './api'
+import { conversationApi, nodeApi, taskApi, workerNodeApi } from './api'
 
 function jsonResponse(body, init = {}) {
   return new Response(JSON.stringify(body), {
@@ -124,6 +124,47 @@ describe('backend api client', () => {
     fetch.mockResolvedValueOnce(new Response('', { status: 500 }))
 
     await expect(taskApi.getAll()).rejects.toThrow('API request failed')
+  })
+
+  it('covers conversation list, detail, rename, and delete helpers', async () => {
+    fetch
+      .mockResolvedValueOnce(jsonResponse([{ id: 'conversation-1' }]))
+      .mockResolvedValueOnce(jsonResponse({ id: 'conversation-1', tasks: [] }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'conversation-1', title: 'Renamed' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    const conversations = await conversationApi.getAll()
+    const conversation = await conversationApi.getById('conversation-1')
+    const renamed = await conversationApi.rename('conversation-1', 'Renamed')
+    const deleted = await conversationApi.delete('conversation-1')
+
+    expect(conversations).toEqual([{ id: 'conversation-1' }])
+    expect(conversation).toEqual({ id: 'conversation-1', tasks: [] })
+    expect(renamed).toEqual({ id: 'conversation-1', title: 'Renamed' })
+    expect(deleted).toBeNull()
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'http://localhost:8080/api/conversations',
+      expect.any(Object),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'http://localhost:8080/api/conversations/conversation-1',
+      expect.any(Object),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      'http://localhost:8080/api/conversations/conversation-1',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ title: 'Renamed' }),
+      }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      4,
+      'http://localhost:8080/api/conversations/conversation-1',
+      expect.objectContaining({ method: 'DELETE' }),
+    )
   })
 
   it('covers task lifecycle and worker heartbeat helpers', async () => {

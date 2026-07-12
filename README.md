@@ -8,6 +8,37 @@ DevForge AI is a local multi-node AI inference platform:
 - MySQL: persistent platform state
 - Ollama: local model runtime
 
+## Architecture
+
+```mermaid
+flowchart LR
+    FE["React Frontend<br/>(chat UI, worker dashboard)"]
+
+    subgraph controlplane ["Control Plane"]
+        BE["Spring Boot Backend<br/>(tasks, workers, conversations)"]
+        DB[("MySQL")]
+    end
+
+    subgraph inference ["Inference Node"]
+        W["Python ai-services Worker"]
+        OL["Ollama"]
+    end
+
+    FE -- "REST: /api/tasks,<br/>/api/workers,<br/>/api/conversations" --> BE
+    BE -- "persists tasks, workers,<br/>conversations" --> DB
+    W -- "register / heartbeat /<br/>poll /api/worker/tasks/next" --> BE
+    W -- "GET /api/conversations/{id}<br/>(prior turns for context)" --> BE
+    W -- "chat completion" --> OL
+    OL -- "model response" --> W
+    W -- "complete / fail task" --> BE
+```
+
+The worker never caches conversation history in memory. Each turn, it fetches
+the conversation's completed tasks from the backend to rebuild context before
+calling Ollama, so multi-turn chats survive worker restarts and can be picked
+up by any worker in the fleet. See `docs/architecture.md` for the full runtime
+flow and scheduling rules.
+
 ## Required Installation
 
 For the Docker path, install only:

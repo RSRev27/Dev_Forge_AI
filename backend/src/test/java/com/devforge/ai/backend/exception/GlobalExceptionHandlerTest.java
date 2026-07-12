@@ -20,10 +20,17 @@ class GlobalExceptionHandlerTest {
                 handler.handleNodeUnavailable(new NodeUnavailableException("worker-1"));
         ResponseEntity<Map<String, String>> missingNode =
                 handler.handleNodeNotFound(new NodeNotFoundException("worker-1"));
+        ResponseEntity<Map<String, String>> missingConversation =
+                handler.handleConversationNotFound(new ConversationNotFoundException("conversation-1"));
 
         assertEquals(HttpStatus.CONFLICT, invalidState.getStatusCode());
         assertEquals("invalid", invalidState.getBody().get("error"));
         assertEquals(HttpStatus.CONFLICT, unavailable.getStatusCode());
         assertEquals(HttpStatus.NOT_FOUND, missingNode.getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, missingConversation.getStatusCode());
+        assertEquals(
+                "Conversation not found with id: conversation-1",
+                missingConversation.getBody().get("error")
+        );
     }
 }

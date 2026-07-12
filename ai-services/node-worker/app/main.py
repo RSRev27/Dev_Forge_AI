@@ -277,7 +277,7 @@ async def handle_task(task: TaskResponse, current_worker_id: str) -> RunOnceResp
     try:
         started_task = await client.mark_task_started(task.id)
 
-        ai_engine = AiEngine(settings)
+        ai_engine = AiEngine(settings, client)
         result = await ai_engine.generate_response(started_task)
 
         completed_task = await client.complete_task(started_task.id, result)

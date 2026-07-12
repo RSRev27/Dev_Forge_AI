@@ -1,5 +1,8 @@
 package com.devforge.ai.backend.controller;
 
+import com.devforge.ai.backend.dto.ConversationDetail;
+import com.devforge.ai.backend.dto.ConversationRenameRequest;
+import com.devforge.ai.backend.dto.ConversationSummary;
 import com.devforge.ai.backend.dto.MachineRegistrationRequest;
 import com.devforge.ai.backend.dto.TaskCompletionRequest;
 import com.devforge.ai.backend.dto.TaskFailureRequest;
@@ -11,6 +14,7 @@ import com.devforge.ai.backend.model.AiTask;
 import com.devforge.ai.backend.model.TaskStatus;
 import com.devforge.ai.backend.model.WorkerNode;
 import com.devforge.ai.backend.model.WorkerStatus;
+import com.devforge.ai.backend.service.ConversationService;
 import com.devforge.ai.backend.service.NodeService;
 import com.devforge.ai.backend.service.TaskService;
 import org.junit.jupiter.api.Test;
@@ -149,6 +153,30 @@ class ControllerUnitTest {
         assertSame(task, controller.markTaskStarted("task-1").getBody());
         assertSame(task, controller.markTaskCompleted("task-1", completionRequest).getBody());
         assertSame(task, controller.markTaskFailed("task-1", failureRequest).getBody());
+    }
+
+    @Test
+    void conversationControllerDelegatesAllConversationRoutes() {
+        ConversationService conversationService = mock(ConversationService.class);
+        ConversationController controller = new ConversationController(conversationService);
+        AiTask task = task("task-1", TaskStatus.COMPLETED);
+        ConversationSummary summary = new ConversationSummary(
+                "conversation-1", "hello", null, null, 1, null
+        );
+        ConversationDetail detail = new ConversationDetail(
+                "conversation-1", "hello", null, null, List.of(task)
+        );
+        ConversationRenameRequest renameRequest = new ConversationRenameRequest("renamed");
+
+        when(conversationService.listConversations()).thenReturn(List.of(summary));
+        when(conversationService.getConversation("conversation-1")).thenReturn(detail);
+        when(conversationService.renameConversation("conversation-1", "renamed")).thenReturn(summary);
+
+        assertEquals(List.of(summary), controller.listConversations().getBody());
+        assertSame(detail, controller.getConversation("conversation-1").getBody());
+        assertSame(summary, controller.renameConversation("conversation-1", renameRequest).getBody());
+        assertEquals(HttpStatus.NO_CONTENT, controller.deleteConversation("conversation-1").getStatusCode());
+        verify(conversationService).deleteConversation("conversation-1");
     }
 
     private AiTask task(String id, TaskStatus status) {

@@ -170,7 +170,7 @@ def test_handle_task_success_records_execution(monkeypatch) -> None:
             return completed_task
 
     class FakeAiEngine:
-        def __init__(self, settings):
+        def __init__(self, settings, coordinator_client):
             pass
 
         async def generate_response(self, task: TaskResponse):
@@ -201,7 +201,7 @@ def test_handle_task_failure_reports_failure(monkeypatch) -> None:
             return make_task("FAILED")
 
     class FailingAiEngine:
-        def __init__(self, settings):
+        def __init__(self, settings, coordinator_client):
             pass
 
         async def generate_response(self, task: TaskResponse):
@@ -645,7 +645,7 @@ def test_handle_task_failure_records_failed_failure_report(monkeypatch) -> None:
             raise CoordinatorClientError("backend unavailable")
 
     class FailingAiEngine:
-        def __init__(self, settings):
+        def __init__(self, settings, coordinator_client):
             pass
 
         async def generate_response(self, task: TaskResponse):

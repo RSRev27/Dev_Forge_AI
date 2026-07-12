@@ -73,6 +73,23 @@ export const workerNodeApi = {
     }),
 };
 
+export const conversationApi = {
+  getAll: () => request("/api/conversations"),
+
+  getById: (id) => request(`/api/conversations/${id}`),
+
+  rename: (id, title) =>
+    request(`/api/conversations/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    }),
+
+  delete: (id) =>
+    request(`/api/conversations/${id}`, {
+      method: "DELETE",
+    }),
+};
+
 export const taskApi = {
   getAll: () => request("/api/tasks"),
 

@@ -287,6 +287,61 @@ def test_task_completion_and_failure_payloads(monkeypatch) -> None:
     assert calls[0]["json"] == {"result": "done"}
 
 
+def test_get_conversation_maps_conversation_detail(monkeypatch) -> None:
+    response = httpx.Response(
+        200,
+        json={
+            "id": "conversation-1",
+            "title": "hello",
+            "tasks": [
+                {
+                    "id": "task-1",
+                    "prompt": "hello",
+                    "taskType": "CHAT",
+                    "status": "COMPLETED",
+                    "result": "hi there",
+                }
+            ],
+        },
+        request=httpx.Request("GET", "http://backend/api/conversations/conversation-1"),
+    )
+    calls = install_fake_async_client(monkeypatch, response)
+    client = CoordinatorClient(backend_settings())
+
+    conversation = asyncio.run(client.get_conversation("conversation-1"))
+
+    assert conversation.id == "conversation-1"
+    assert conversation.tasks[0].result == "hi there"
+    assert calls[0]["url"].endswith("/api/conversations/conversation-1")
+
+
+def test_get_conversation_returns_none_when_not_found(monkeypatch) -> None:
+    response = httpx.Response(
+        404,
+        text="not found",
+        request=httpx.Request("GET", "http://backend/api/conversations/missing"),
+    )
+    install_fake_async_client(monkeypatch, response)
+    client = CoordinatorClient(backend_settings())
+
+    conversation = asyncio.run(client.get_conversation("missing"))
+
+    assert conversation is None
+
+
+def test_get_conversation_raises_on_server_error(monkeypatch) -> None:
+    response = httpx.Response(
+        500,
+        text="backend error",
+        request=httpx.Request("GET", "http://backend/api/conversations/conversation-1"),
+    )
+    install_fake_async_client(monkeypatch, response)
+    client = CoordinatorClient(backend_settings())
+
+    with pytest.raises(CoordinatorClientError):
+        asyncio.run(client.get_conversation("conversation-1"))
+
+
 @pytest.mark.parametrize(
     "response",
     [

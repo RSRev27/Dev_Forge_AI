@@ -2,6 +2,7 @@ import httpx
 
 from app.config import Settings
 from app.models import (
+    ConversationDetail,
     MachineNode,
     NodeRegistrationRequest,
     TaskResponse,
@@ -92,6 +93,18 @@ class CoordinatorClient:
         body = await self._request_json("GET", "/api/tasks")
         return [TaskResponse(**task) for task in body]
 
+    async def get_conversation(self, conversation_id: str) -> ConversationDetail | None:
+        body = await self._request_json(
+            "GET",
+            f"/api/conversations/{conversation_id}",
+            allow_not_found=True,
+        )
+
+        if body is None:
+            return None
+
+        return ConversationDetail(**body)
+
     async def start_task(self, task_id: str, node_id: str) -> TaskResponse:
         return await self.mark_task_started(task_id)
 
@@ -101,6 +114,7 @@ class CoordinatorClient:
         path: str,
         json: dict | None = None,
         allow_no_content: bool = False,
+        allow_not_found: bool = False,
     ) -> dict | list | None:
         url = f"{self.base_url}{path}"
 
@@ -114,6 +128,9 @@ class CoordinatorClient:
                 )
 
                 if allow_no_content and response.status_code == 204:
+                    return None
+
+                if allow_not_found and response.status_code == 404:
                     return None
 
                 response.raise_for_status()

@@ -175,6 +175,22 @@ public class TaskService {
         requeueUnavailableWorkerTasks();
     }
 
+    public List<AiTask> getTasksForConversation(String conversationId) {
+        return getStoredTasks()
+                .stream()
+                .filter(task -> conversationId.equals(task.getConversationId()))
+                .sorted(Comparator.comparing(AiTask::getCreatedAt))
+                .toList();
+    }
+
+    public void deleteTasksForConversation(String conversationId) {
+        if (isDatabaseEnabled()) {
+            throw new IllegalStateException("In-memory conversation deletion is not available when the database is enabled.");
+        }
+
+        tasks.values().removeIf(task -> conversationId.equals(task.getConversationId()));
+    }
+
     public Optional<AiTask> assignNextTaskToWorker(String workerId) {
         WorkerNode worker = nodeService.getWorkerById(workerId);
 

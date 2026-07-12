@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
-import { taskApi, workerNodeApi } from './api/api'
+import { conversationApi, taskApi, workerNodeApi } from './api/api'
 
 vi.mock('./api/api', () => ({
   taskApi: {
@@ -13,6 +13,12 @@ vi.mock('./api/api', () => ({
     getAll: vi.fn(),
     register: vi.fn(),
     heartbeat: vi.fn(),
+    delete: vi.fn(),
+  },
+  conversationApi: {
+    getAll: vi.fn(),
+    getById: vi.fn(),
+    rename: vi.fn(),
     delete: vi.fn(),
   },
 }))
@@ -31,6 +37,13 @@ const worker = {
   lastHeartbeat: '2026-06-26T12:00:00',
 }
 
+const conversationSummary = {
+  id: 'internal-conversation-id',
+  title: 'Explain Spring Boot',
+  messageCount: 1,
+  lastActivityAt: '2026-06-26T12:00:10',
+}
+
 const completedTask = {
   id: 'internal-task-id',
   conversationId: 'internal-conversation-id',
@@ -44,14 +57,26 @@ const completedTask = {
   completedAt: '2026-06-26T12:00:10',
 }
 
+function selectTab(name) {
+  return screen.getByRole('button', { name })
+}
+
 describe('App', () => {
   beforeEach(() => {
     localStorage.clear()
     workerNodeApi.getAll.mockResolvedValue([worker])
     taskApi.getAll.mockResolvedValue([completedTask])
+    conversationApi.getAll.mockResolvedValue([conversationSummary])
+    conversationApi.getById.mockResolvedValue({
+      id: conversationSummary.id,
+      title: conversationSummary.title,
+      tasks: [completedTask],
+    })
     workerNodeApi.register.mockResolvedValue(worker)
     workerNodeApi.heartbeat.mockResolvedValue(worker)
     workerNodeApi.delete.mockResolvedValue(null)
+    conversationApi.rename.mockResolvedValue({ ...conversationSummary, title: 'Renamed' })
+    conversationApi.delete.mockResolvedValue(null)
     taskApi.create.mockResolvedValue({
       ...completedTask,
       id: 'new-task-id',
@@ -64,24 +89,34 @@ describe('App', () => {
   afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+    vi.restoreAllMocks()
   })
 
-  it('renders workers and readable task responses without exposing internal ids', async () => {
+  it('restores the last-selected conversation and renders its thread without exposing internal ids', async () => {
+    localStorage.setItem('devforge.currentConversationId', conversationSummary.id)
     render(<App />)
 
-    expect(await screen.findByText('docker-ai-worker')).toBeInTheDocument()
-    expect(screen.getByText('Spring Boot makes Java services easier to configure and run.')).toBeInTheDocument()
-    expect(screen.getByText('Worker: docker-ai-worker')).toBeInTheDocument()
+    expect(await screen.findByText('Spring Boot makes Java services easier to configure and run.')).toBeInTheDocument()
+    expect(within(screen.getByRole('complementary')).getByText('Explain Spring Boot')).toBeInTheDocument()
+    expect(screen.getByText('docker-ai-worker')).toBeInTheDocument()
     expect(screen.queryByText('internal-worker-id')).not.toBeInTheDocument()
     expect(screen.queryByText('internal-task-id')).not.toBeInTheDocument()
     expect(screen.queryByText('internal-conversation-id')).not.toBeInTheDocument()
+    expect(conversationApi.getById).toHaveBeenCalledWith(conversationSummary.id)
   })
 
-  it('submits a prompt and stores conversation id internally', async () => {
+  it('starts with no conversation selected and shows the empty thread state', async () => {
+    render(<App />)
+
+    expect(await screen.findByText('Start a new conversation by sending a prompt below.')).toBeInTheDocument()
+    expect(conversationApi.getById).not.toHaveBeenCalled()
+  })
+
+  it('starts a new conversation and selects the conversation returned by the backend', async () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await screen.findByText('docker-ai-worker')
+    await screen.findByText('Start a new conversation by sending a prompt below.')
     await user.type(screen.getByPlaceholderText('Enter a prompt for the local model'), 'What is DevForge AI?')
     await user.click(screen.getByRole('button', { name: 'Submit Prompt' }))
 
@@ -100,12 +135,12 @@ describe('App', () => {
     expect(screen.queryByText('new-conversation-id')).not.toBeInTheDocument()
   })
 
-  it('continues an existing conversation when selected', async () => {
-    localStorage.setItem('devforge.currentConversationId', 'stored-conversation-id')
+  it('continues the active conversation when submitting a prompt', async () => {
+    localStorage.setItem('devforge.currentConversationId', conversationSummary.id)
     const user = userEvent.setup()
     render(<App />)
 
-    await screen.findByText('docker-ai-worker')
+    await screen.findByText('Spring Boot makes Java services easier to configure and run.')
     await user.type(screen.getByPlaceholderText('Enter a prompt for the local model'), 'Continue this')
     await user.click(screen.getByRole('button', { name: 'Submit Prompt' }))
 
@@ -113,24 +148,20 @@ describe('App', () => {
       expect(taskApi.create).toHaveBeenCalledWith(
         expect.objectContaining({
           conversationMode: 'SAME_CHAT',
-          conversationId: 'stored-conversation-id',
+          conversationId: conversationSummary.id,
         }),
       )
     })
   })
 
-  it('submits selected task type, model, and new conversation mode', async () => {
+  it('selects a different task type and model before submitting', async () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await screen.findByText('docker-ai-worker')
+    await screen.findByText('Start a new conversation by sending a prompt below.')
     await user.selectOptions(screen.getByDisplayValue('Chat'), 'CODE')
     await user.clear(screen.getByPlaceholderText('Requested model'))
     await user.type(screen.getByPlaceholderText('Requested model'), 'codellama')
-    await user.selectOptions(
-      screen.getByDisplayValue('Continue current conversation'),
-      'NEW',
-    )
     await user.type(screen.getByPlaceholderText('Enter a prompt for the local model'), 'Write a helper')
     await user.click(screen.getByRole('button', { name: 'Submit Prompt' }))
 
@@ -140,8 +171,6 @@ describe('App', () => {
           prompt: 'Write a helper',
           taskType: 'CODE',
           requestedModel: 'codellama',
-          conversationMode: 'NEW_CHAT',
-          conversationId: '',
         }),
       )
     })
@@ -158,7 +187,7 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await screen.findByText('docker-ai-worker')
+    await screen.findByText('Start a new conversation by sending a prompt below.')
     await user.type(screen.getByPlaceholderText('Enter a prompt for the local model'), 'No conversation id')
     await user.click(screen.getByRole('button', { name: 'Submit Prompt' }))
 
@@ -168,11 +197,69 @@ describe('App', () => {
     expect(localStorage.getItem('devforge.currentConversationId')).toBeNull()
   })
 
+  it('validates blank prompts and reports task creation failure', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText('Start a new conversation by sending a prompt below.')
+    await user.click(screen.getByRole('button', { name: 'Submit Prompt' }))
+    expect(screen.getByText('Enter a prompt before creating a task.')).toBeInTheDocument()
+    expect(taskApi.create).not.toHaveBeenCalled()
+
+    taskApi.create.mockRejectedValueOnce(new Error('bad task'))
+    await user.type(screen.getByPlaceholderText('Enter a prompt for the local model'), 'Will fail')
+    await user.click(screen.getByRole('button', { name: 'Submit Prompt' }))
+
+    expect(await screen.findByText('Task creation failed.')).toBeInTheDocument()
+  })
+
+  it('resets the active conversation when its detail can no longer be loaded', async () => {
+    localStorage.setItem('devforge.currentConversationId', conversationSummary.id)
+    conversationApi.getById.mockRejectedValueOnce(new Error('gone'))
+    render(<App />)
+
+    await waitFor(() => {
+      expect(localStorage.getItem('devforge.currentConversationId')).toBeNull()
+    })
+    expect(await screen.findByText('Start a new conversation by sending a prompt below.')).toBeInTheDocument()
+  })
+
+  it('falls back to an empty thread when the conversation has no tasks yet', async () => {
+    localStorage.setItem('devforge.currentConversationId', conversationSummary.id)
+    conversationApi.getById.mockResolvedValueOnce({ id: conversationSummary.id, title: 'Untitled' })
+    render(<App />)
+
+    expect(await screen.findByText('Start a new conversation by sending a prompt below.')).toBeInTheDocument()
+  })
+
+  it('shows dashboard refresh errors cleanly', async () => {
+    workerNodeApi.getAll.mockRejectedValueOnce(new Error('offline'))
+
+    render(<App />)
+
+    expect(await screen.findByText('Unable to refresh dashboard. Check that the backend is running.')).toBeInTheDocument()
+  })
+
+  it('switches to the worker fleet tab and back', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText('Start a new conversation by sending a prompt below.')
+    await user.click(selectTab('Worker Fleet'))
+
+    expect(await screen.findByRole('heading', { name: 'Register Worker' })).toBeInTheDocument()
+    expect(screen.getByText('docker-ai-worker')).toBeInTheDocument()
+
+    await user.click(selectTab('Chat'))
+    expect(await screen.findByText('Start a new conversation by sending a prompt below.')).toBeInTheDocument()
+  })
+
   it('registers workers with parsed numbers and model list', async () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await screen.findByText('docker-ai-worker')
+    await user.click(selectTab('Worker Fleet'))
+    await screen.findByRole('heading', { name: 'Register Worker' })
     await user.clear(screen.getByPlaceholderText('Worker name'))
     await user.type(screen.getByPlaceholderText('Worker name'), 'new-worker')
     await user.clear(screen.getByPlaceholderText('Host'))
@@ -208,121 +295,21 @@ describe('App', () => {
         }),
       )
     })
+    expect(await screen.findByText('Worker registered.')).toBeInTheDocument()
   })
 
-  it('shows dashboard refresh errors cleanly', async () => {
-    workerNodeApi.getAll.mockRejectedValueOnce(new Error('offline'))
-
-    render(<App />)
-
-    expect(await screen.findByText('Unable to refresh dashboard. Check that the backend is running.')).toBeInTheDocument()
-  })
-
-  it('renders empty dashboard states', async () => {
-    workerNodeApi.getAll.mockResolvedValue([])
-    taskApi.getAll.mockResolvedValue([])
-
-    render(<App />)
-
-    expect(await screen.findByText('No workers registered yet.')).toBeInTheDocument()
-    expect(screen.getByText('No prompts have been submitted yet.')).toBeInTheDocument()
-  })
-
-  it('renders waiting, error, unknown worker, and fallback task details', async () => {
-    workerNodeApi.getAll.mockResolvedValue([
-      {
-        ...worker,
-        id: 'worker-with-no-models',
-        name: 'minimal-worker',
-        gpu: '',
-        supportedModels: [],
-        lastHeartbeat: null,
-      },
-    ])
-    taskApi.getAll.mockResolvedValue([
-      {
-        id: 'task-waiting',
-        prompt: '',
-        taskType: '',
-        requestedModel: '',
-        assignedWorkerId: '',
-        status: 'QUEUED',
-        result: '',
-        createdAt: 'not-a-date',
-      },
-      {
-        id: 'task-error',
-        prompt: 'Broken task',
-        taskType: 'CHAT',
-        requestedModel: null,
-        assignedWorkerId: 'missing-worker',
-        status: 'FAILED',
-        result: '',
-        errorMessage: 'Model failed',
-        createdAt: null,
-      },
-    ])
-
-    render(<App />)
-
-    expect(await screen.findByText('minimal-worker')).toBeInTheDocument()
-    expect(screen.getByText('No model list')).toBeInTheDocument()
-    expect(screen.getByText('None')).toBeInTheDocument()
-    expect(screen.getByText('AI task')).toBeInTheDocument()
-    expect(screen.getByText('Waiting for worker output...')).toBeInTheDocument()
-    expect(screen.getByText('No response was returned.')).toBeInTheDocument()
-    expect(screen.getByText('Model failed')).toBeInTheDocument()
-    expect(screen.getByText('Worker: Assigned worker unavailable')).toBeInTheDocument()
-    expect(screen.getAllByText('Not available').length).toBeGreaterThan(0)
-  })
-
-  it('renders long task titles and tasks with missing created dates', async () => {
-    const longPrompt =
-      'This prompt is intentionally long enough to exercise the compact title display in the response list'
-    workerNodeApi.getAll.mockResolvedValue([worker])
-    taskApi.getAll.mockResolvedValue([
-      {
-        ...completedTask,
-        id: 'task-without-date',
-        prompt: 'Undated task',
-        createdAt: undefined,
-      },
-      {
-        ...completedTask,
-        id: 'task-with-long-title',
-        prompt: longPrompt,
-        createdAt: '2026-06-26T12:01:00',
-      },
-    ])
-
-    render(<App />)
-
-    expect(await screen.findByText(`${longPrompt.slice(0, 64)}...`)).toBeInTheDocument()
-    expect(screen.getAllByText('Undated task')).toHaveLength(2)
-  })
-
-  it('validates blank prompts and reports task creation failure', async () => {
+  it('handles heartbeat, remove, refresh, and registration failures', async () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await user.click(selectTab('Worker Fleet'))
     await screen.findByText('docker-ai-worker')
-    await user.click(screen.getByRole('button', { name: 'Submit Prompt' }))
-    expect(screen.getByText('Enter a prompt before creating a task.')).toBeInTheDocument()
 
-    taskApi.create.mockRejectedValueOnce(new Error('bad task'))
-    await user.type(screen.getByPlaceholderText('Enter a prompt for the local model'), 'Will fail')
-    await user.click(screen.getByRole('button', { name: 'Submit Prompt' }))
-
-    expect(await screen.findByText('Task creation failed.')).toBeInTheDocument()
-  })
-
-  it('handles heartbeat, remove, and registration failures', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-
-    await screen.findByText('docker-ai-worker')
     await user.click(screen.getByRole('button', { name: 'Heartbeat' }))
     expect(await screen.findByText('Heartbeat sent.')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText('docker-ai-worker')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Remove' }))
     expect(await screen.findByText('Worker removed.')).toBeInTheDocument()
@@ -338,5 +325,226 @@ describe('App', () => {
     workerNodeApi.register.mockRejectedValueOnce(new Error('register failed'))
     await user.click(screen.getByRole('button', { name: 'Register Worker' }))
     expect(await screen.findByText('Worker registration failed. Check the form values.')).toBeInTheDocument()
+  })
+
+  it('renders empty worker fleet state', async () => {
+    workerNodeApi.getAll.mockResolvedValue([])
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(selectTab('Worker Fleet'))
+    expect(await screen.findByText('No workers registered yet.')).toBeInTheDocument()
+  })
+
+  it('renders worker cards with missing gpu and model list fallbacks', async () => {
+    workerNodeApi.getAll.mockResolvedValue([
+      {
+        ...worker,
+        id: 'worker-with-no-models',
+        name: 'minimal-worker',
+        gpu: '',
+        supportedModels: [],
+        lastHeartbeat: null,
+      },
+    ])
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(selectTab('Worker Fleet'))
+    expect(await screen.findByText('minimal-worker')).toBeInTheDocument()
+    expect(screen.getByText('No model list')).toBeInTheDocument()
+    expect(screen.getByText('None')).toBeInTheDocument()
+    expect(screen.getAllByText('Not available').length).toBeGreaterThan(0)
+  })
+
+  it('renders waiting, failed, unassigned, and unresolved-worker chat turns', async () => {
+    localStorage.setItem('devforge.currentConversationId', conversationSummary.id)
+    conversationApi.getById.mockResolvedValueOnce({
+      id: conversationSummary.id,
+      title: 'Mixed states',
+      tasks: [
+        {
+          id: 'task-waiting',
+          prompt: 'Still running',
+          status: 'RUNNING',
+          createdAt: 'not-a-date',
+        },
+        {
+          id: 'task-failed',
+          prompt: 'Broken task',
+          status: 'FAILED',
+          errorMessage: 'Model failed',
+          assignedWorkerId: 'missing-worker',
+        },
+        {
+          id: 'task-legacy-node',
+          prompt: 'Uses legacy node id',
+          status: 'COMPLETED',
+          result: 'done via legacy field',
+          assignedNodeId: worker.id,
+        },
+      ],
+    })
+    render(<App />)
+
+    expect(await screen.findByText('Waiting for worker output...')).toBeInTheDocument()
+    expect(screen.getByText('Model failed')).toBeInTheDocument()
+    expect(screen.getByText('Assigned worker unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Unassigned')).toBeInTheDocument()
+    expect(screen.getByText('done via legacy field')).toBeInTheDocument()
+    expect(screen.getAllByText('docker-ai-worker').length).toBeGreaterThan(0)
+  })
+
+  it('shows an empty conversation list state in the sidebar', async () => {
+    conversationApi.getAll.mockResolvedValue([])
+    render(<App />)
+
+    expect(await screen.findByText('No conversations yet.')).toBeInTheDocument()
+  })
+
+  it('renders a plural message count and an untitled fallback for conversations', async () => {
+    conversationApi.getAll.mockResolvedValue([
+      { id: 'conversation-a', title: '', messageCount: 2, lastActivityAt: '2026-06-26T12:00:00' },
+    ])
+    const user = userEvent.setup()
+    render(<App />)
+
+    expect(await screen.findByText('Untitled conversation')).toBeInTheDocument()
+    expect(screen.getByText((text) => text.includes('2 messages'))).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Rename' }))
+    expect(screen.getByLabelText('Conversation title')).toHaveValue('')
+  })
+
+  it('selects a conversation from the sidebar and starts a new one', async () => {
+    conversationApi.getAll.mockResolvedValue([
+      conversationSummary,
+      { id: 'conversation-2', title: 'Second chat', messageCount: 1, lastActivityAt: '2026-06-26T12:05:00' },
+    ])
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText('Second chat')
+    await user.click(screen.getByText('Second chat'))
+
+    await waitFor(() => {
+      expect(conversationApi.getById).toHaveBeenCalledWith('conversation-2')
+    })
+    expect(localStorage.getItem('devforge.currentConversationId')).toBe('conversation-2')
+
+    await user.click(screen.getByRole('button', { name: '+ New' }))
+    expect(await screen.findByText('Start a new conversation by sending a prompt below.')).toBeInTheDocument()
+    expect(localStorage.getItem('devforge.currentConversationId')).toBeNull()
+  })
+
+  it('renames a conversation, including a blank title that leaves it unchanged', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText('Explain Spring Boot')
+    await user.click(await screen.findByRole('button', { name: 'Rename' }))
+    const titleInput = screen.getByLabelText('Conversation title')
+    await user.clear(titleInput)
+    await user.type(titleInput, '   ')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(conversationApi.rename).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('Conversation title')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Rename' }))
+    await user.clear(screen.getByLabelText('Conversation title'))
+    await user.type(screen.getByLabelText('Conversation title'), 'New title')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => {
+      expect(conversationApi.rename).toHaveBeenCalledWith(conversationSummary.id, 'New title')
+    })
+    expect(await screen.findByText('Conversation renamed.')).toBeInTheDocument()
+  })
+
+  it('cancels an in-progress rename without saving', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Rename' }))
+    await user.type(screen.getByLabelText('Conversation title'), ' more text')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(conversationApi.rename).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('Conversation title')).not.toBeInTheDocument()
+  })
+
+  it('reports a conversation rename failure', async () => {
+    conversationApi.rename.mockRejectedValueOnce(new Error('rename failed'))
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Rename' }))
+    await user.clear(screen.getByLabelText('Conversation title'))
+    await user.type(screen.getByLabelText('Conversation title'), 'New title')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Failed to rename conversation.')).toBeInTheDocument()
+  })
+
+  it('deletes the active conversation and returns to the new-conversation state', async () => {
+    localStorage.setItem('devforge.currentConversationId', conversationSummary.id)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText('Spring Boot makes Java services easier to configure and run.')
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => {
+      expect(conversationApi.delete).toHaveBeenCalledWith(conversationSummary.id)
+    })
+    expect(await screen.findByText('Conversation deleted.')).toBeInTheDocument()
+    expect(localStorage.getItem('devforge.currentConversationId')).toBeNull()
+  })
+
+  it('does not delete a conversation when the confirmation is dismissed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText('Explain Spring Boot')
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(conversationApi.delete).not.toHaveBeenCalled()
+  })
+
+  it('reports a conversation delete failure', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    conversationApi.delete.mockRejectedValueOnce(new Error('delete failed'))
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText('Explain Spring Boot')
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(await screen.findByText('Failed to delete conversation.')).toBeInTheDocument()
+  })
+
+  it('deletes a conversation that is not currently active without resetting selection', async () => {
+    conversationApi.getAll.mockResolvedValue([
+      conversationSummary,
+      { id: 'conversation-2', title: 'Second chat', messageCount: 1, lastActivityAt: '2026-06-26T12:05:00' },
+    ])
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText('Second chat')
+    await user.click(within(screen.getByRole('complementary')).getByText('Explain Spring Boot'))
+    await screen.findByText('Spring Boot makes Java services easier to configure and run.')
+
+    const secondItem = screen.getByText('Second chat').closest('li')
+    await user.click(within(secondItem).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => {
+      expect(conversationApi.delete).toHaveBeenCalledWith('conversation-2')
+    })
+    expect(screen.getByText('Spring Boot makes Java services easier to configure and run.')).toBeInTheDocument()
   })
 })

@@ -96,9 +96,38 @@ Mark failed:
 curl.exe -X POST http://localhost:8080/api/worker/tasks/<task-id>/failed -H "Content-Type: application/json" -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" --data-binary "@sample-input/task-failed.json"
 ```
 
+## Conversation Endpoints
+
+List conversations (newest activity first):
+
+```powershell
+curl.exe -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" http://localhost:8080/api/conversations
+```
+
+Get one conversation with its full task thread, oldest first:
+
+```powershell
+curl.exe -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" http://localhost:8080/api/conversations/<conversation-id>
+```
+
+Rename a conversation:
+
+```powershell
+curl.exe -X PATCH http://localhost:8080/api/conversations/<conversation-id> -H "Content-Type: application/json" -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" --data-binary "{\"title\": \"New title\"}"
+```
+
+Delete a conversation (also deletes its tasks and execution history):
+
+```powershell
+curl.exe -X DELETE -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" http://localhost:8080/api/conversations/<conversation-id>
+```
+
 ## Conversation Modes
 
-- `NEW_CHAT`: backend creates or uses a fresh conversation context.
-- `SAME_CHAT`: backend keeps the supplied `conversationId` internal and lets the Python worker reuse conversation memory where supported.
+- `NEW_CHAT`: backend creates a fresh conversation row and returns its id on the created task.
+- `SAME_CHAT`: backend keeps the supplied `conversationId`. The Python worker rebuilds multi-turn
+  context on every task by calling `GET /api/conversations/{id}` and replaying the completed
+  turns to Ollama — conversation history is not cached in the worker process, so it survives
+  worker restarts and works no matter which worker in the fleet picks up the next turn.
 
 The frontend stores conversation IDs internally and does not display them.

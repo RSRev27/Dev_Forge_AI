@@ -1,14 +1,13 @@
 from app.config import Settings
+from app.coordinator_client import CoordinatorClient, CoordinatorClientError
 from app.models import TaskResponse
 from app.ollama_client import OllamaClient, OllamaClientError
 
 
-conversation_memory: dict[str, list[dict[str, str]]] = {}
-
-
 class AiEngine:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, coordinator_client: CoordinatorClient):
         self.settings = settings
+        self.coordinator_client = coordinator_client
 
     async def generate_response(self, task: TaskResponse) -> str:
         prompt = (task.prompt or "").strip()
@@ -18,14 +17,11 @@ class AiEngine:
 
         if self.settings.llm_provider.lower() == "ollama":
             try:
-                conversation_id = task.conversationId
-                conversation_mode = task.conversationMode or "NEW_CHAT"
                 model = task.requestedModel or self.settings.default_model
 
                 return await self._generate_with_ollama_chat(
                     prompt=prompt,
-                    conversation_id=conversation_id,
-                    conversation_mode=conversation_mode,
+                    conversation_id=task.conversationId,
                     model=model,
                 )
             except OllamaClientError as error:
@@ -41,7 +37,6 @@ class AiEngine:
         self,
         prompt: str,
         conversation_id: str | None,
-        conversation_mode: str,
         model: str,
     ) -> str:
         client = OllamaClient(
@@ -50,20 +45,34 @@ class AiEngine:
             timeout_seconds=self.settings.ollama_timeout_seconds,
         )
 
-        if not conversation_id or conversation_id not in conversation_memory:
-            messages = [{"role": "user", "content": prompt}]
-        else:
-            messages = list(conversation_memory.get(conversation_id, []))
-            messages.append({"role": "user", "content": prompt})
+        messages = await self._build_conversation_messages(conversation_id)
+        messages.append({"role": "user", "content": prompt})
 
-        result = await client.generate_chat_response(messages)
+        return await client.generate_chat_response(messages)
 
-        if conversation_id:
-            conversation_memory[conversation_id] = messages + [
-                {"role": "assistant", "content": result}
-            ]
+    async def _build_conversation_messages(self, conversation_id: str | None) -> list[dict[str, str]]:
+        if not conversation_id:
+            return []
 
-        return result
+        try:
+            conversation = await self.coordinator_client.get_conversation(conversation_id)
+        except CoordinatorClientError:
+            return []
+
+        if conversation is None:
+            return []
+
+        messages: list[dict[str, str]] = []
+
+        # The current in-flight task is still RUNNING when this is fetched, so
+        # filtering to COMPLETED turns naturally excludes it without needing to
+        # compare task IDs.
+        for previous_task in conversation.tasks:
+            if previous_task.status == "COMPLETED" and previous_task.prompt and previous_task.result:
+                messages.append({"role": "user", "content": previous_task.prompt})
+                messages.append({"role": "assistant", "content": previous_task.result})
+
+        return messages
 
     def _generate_rule_based_response(self, task: TaskResponse) -> str:
         prompt = (task.prompt or "").strip()
