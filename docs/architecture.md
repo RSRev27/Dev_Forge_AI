@@ -26,9 +26,9 @@ flowchart LR
         OL["Ollama"]
     end
 
-    FE -- "REST: /api/tasks,<br/>/api/workers,<br/>/api/conversations" --> BE
-    BE -- "persists tasks, workers,<br/>conversations" --> DB
-    W -- "register / heartbeat /<br/>poll /api/worker/tasks/next" --> BE
+    FE -- "REST + JWT bearer token<br/>/api/tasks, /api/workers,<br/>/api/conversations, /api/users" --> BE
+    BE -- "persists tasks, workers,<br/>conversations, users" --> DB
+    W -- "API key: register / heartbeat /<br/>poll /api/worker/tasks/next" --> BE
     W -- "GET /api/conversations/{id}<br/>(prior turns for context)" --> BE
     W -- "chat completion" --> OL
     OL -- "model response" --> W
@@ -69,8 +69,51 @@ Task IDs, worker IDs, and conversation IDs are internal platform identifiers. Th
 - GPU or higher VRAM workers are preferred for large model names such as `13b`, `20b`, or `70b`.
 - If a worker misses heartbeat for the configured timeout, it is marked `OFFLINE` and assigned/running tasks are requeued.
 
+## Authentication And Authorization
+
+Two separate mechanisms guard the backend, split by caller type:
+
+| Caller | Path | Mechanism |
+|---|---|---|
+| Python worker (service account) | `/api/worker/**` | Shared `DEVFORGE_API_KEY` header |
+| Human users (browser) | everything else | Per-user JWT in `Authorization: Bearer` |
+
+Spring Security implements this as two ordered `SecurityFilterChain` beans. The worker keeps
+the shared key because it is a machine with no user identity; this is why the Python worker
+required no changes when login was introduced.
+
+Users live in the `app_users` table with a BCrypt password hash and one of three roles:
+
+| Role | Can do |
+|---|---|
+| `VIEWER` | Read conversations, tasks, and worker state |
+| `OPERATOR` | Everything a viewer can, plus submit prompts and manage conversations |
+| `ADMIN` | Everything, plus register/remove workers and manage users |
+
+The bootstrap administrator is created at startup from `DEVFORGE_ADMIN_USERNAME` and
+`DEVFORGE_ADMIN_PASSWORD`. There is deliberately **no default password**: if the password is
+unset, no account is created at all, because a well-known default admin credential is the
+first thing an attacker tries. The service also refuses to delete or demote the last remaining
+administrator, which would otherwise lock everyone out of user management permanently.
+
+The browser no longer receives `DEVFORGE_API_KEY`. Vite inlines environment variables into the
+client bundle at build time, so the previous arrangement shipped the key that protected every
+endpoint to anyone who opened devtools.
+
 ## Local Security Posture
 
-The Docker Compose stack binds exposed ports to `127.0.0.1` by default and requires a shared `DEVFORGE_API_KEY` for backend and worker-control API calls. Custom app containers run as non-root users, drop Linux capabilities, and use `no-new-privileges`. Backend and worker CORS rules are limited to local frontend origins.
+The Docker Compose stack binds exposed ports to `127.0.0.1` by default. Custom app containers
+run as non-root users, drop Linux capabilities, and use `no-new-privileges`. Backend and worker
+CORS rules are limited to local frontend origins.
 
-This is local hardening, not a complete production security model. Do not expose these services publicly until user authentication, authorization, TLS, rate limiting, key rotation, production secret management, and a completed Java dependency CVE scan are added.
+Real per-user login is a genuine improvement over a single shared key, but this is still local
+hardening rather than a complete production security model. Explicitly **still missing**:
+
+- TLS (tokens and passwords currently travel in plaintext over HTTP)
+- Refresh-token rotation and server-side token revocation — a stolen token is valid until it expires
+- Login rate limiting and account lockout, so password guessing is unthrottled
+- Password reset and password-strength policy beyond an 8-character minimum
+- Audit logging of privileged actions
+- Key rotation, production secret management, and a completed Java dependency CVE scan
+
+Do not expose these services publicly until those are addressed.

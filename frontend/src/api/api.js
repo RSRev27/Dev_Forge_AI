@@ -1,12 +1,20 @@
+import { getToken } from "../auth/authStorage";
+
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8080";
 
-function apiKeyHeaders() {
-  const apiKey = import.meta.env.VITE_DEVFORGE_API_KEY || "";
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
 
-  return apiKey.trim()
-    ? { "X-DevForge-Api-Key": apiKey.trim() }
-    : {};
+function authHeaders() {
+  const token = getToken();
+
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 async function request(path, options = {}) {
@@ -16,14 +24,14 @@ async function request(path, options = {}) {
     ...requestOptions,
     headers: {
       "Content-Type": "application/json",
-      ...apiKeyHeaders(),
+      ...authHeaders(),
       ...(headers || {}),
     },
   });
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(errorText || "API request failed");
+    throw new ApiError(errorText || "API request failed", response.status);
   }
 
   if (response.status === 204) {
@@ -33,22 +41,33 @@ async function request(path, options = {}) {
   return response.json();
 }
 
-export const nodeApi = {
-  getAll: () => request("/api/nodes"),
-
-  register: (node) =>
-    request("/api/nodes/register", {
+export const authApi = {
+  login: (username, password) =>
+    request("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify(node),
+      body: JSON.stringify({ username, password }),
     }),
 
-  heartbeat: (id) =>
-    request(`/api/nodes/${id}/heartbeat`, {
+  me: () => request("/api/auth/me"),
+};
+
+export const userApi = {
+  getAll: () => request("/api/users"),
+
+  create: (user) =>
+    request("/api/users", {
       method: "POST",
+      body: JSON.stringify(user),
     }),
 
-  delete: (id) =>
-    request(`/api/nodes/${id}`, {
+  updateRole: (username, role) =>
+    request(`/api/users/${username}/role`, {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    }),
+
+  delete: (username) =>
+    request(`/api/users/${username}`, {
       method: "DELETE",
     }),
 };
@@ -97,29 +116,5 @@ export const taskApi = {
     request("/api/tasks", {
       method: "POST",
       body: JSON.stringify(task),
-    }),
-
-  start: (id, nodeId) =>
-    request(`/api/tasks/${id}/start`, {
-      method: "POST",
-      body: JSON.stringify({
-        nodeId: nodeId,
-      }),
-    }),
-
-  complete: (id, result) =>
-    request(`/api/tasks/${id}/complete`, {
-      method: "POST",
-      body: JSON.stringify({
-        result: result,
-      }),
-    }),
-
-  fail: (id, errorMessage) =>
-    request(`/api/tasks/${id}/fail`, {
-      method: "POST",
-      body: JSON.stringify({
-        errorMessage: errorMessage,
-      }),
     }),
 };

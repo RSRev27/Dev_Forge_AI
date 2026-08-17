@@ -16,7 +16,9 @@ import com.devforge.ai.backend.repository.WorkerDatabaseRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -619,12 +621,15 @@ class TaskServiceTest {
     }
 
     @Test
-    void getTasksForConversationReturnsOnlyMatchingTasksOldestFirst() {
+    void getTasksForConversationReturnsOnlyMatchingTasksOldestFirst() throws Exception {
         AiTask other = submitTask("other conversation", null);
         AiTask first = submitTask("first", null);
         taskService.submitTask(new TaskSubmissionRequest(
                 "second", "CHAT", null, null, first.getConversationId(), "SAME_CHAT"
         ));
+        // Two submissions in the same millisecond would tie on createdAt and make the
+        // sort order arbitrary, so push the first turn definitively into the past.
+        setField(first, "createdAt", LocalDateTime.now().minusHours(1));
 
         List<AiTask> tasks = taskService.getTasksForConversation(first.getConversationId());
 
@@ -676,6 +681,12 @@ class TaskServiceTest {
                 null,
                 "NEW_CHAT"
         ));
+    }
+
+    private void setField(Object target, String fieldName, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     private void invokeRequeueTasksForWorker(String workerId) throws Exception {

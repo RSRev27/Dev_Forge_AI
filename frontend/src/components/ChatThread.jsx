@@ -7,7 +7,7 @@ const defaultTaskForm = {
   requestedModel: "llama3.2",
 };
 
-function ChatThread({ tasks, workerById, isLoading, onSubmitPrompt, onBlankPrompt }) {
+function ChatThread({ tasks, workerById, isLoading, canSubmit, onSubmitPrompt, onBlankPrompt }) {
   const [taskForm, setTaskForm] = useState(defaultTaskForm);
 
   async function handleSubmit(event) {
@@ -68,6 +68,11 @@ function ChatThread({ tasks, workerById, isLoading, onSubmitPrompt, onBlankPromp
         )}
       </div>
 
+      {!canSubmit ? (
+        <p className="composer-disabled">
+          Your role is read-only. Ask an administrator for OPERATOR access to send prompts.
+        </p>
+      ) : (
       <form className="chat-composer" onSubmit={handleSubmit}>
         <textarea
           placeholder="Enter a prompt for the local model"
@@ -102,6 +107,7 @@ function ChatThread({ tasks, workerById, isLoading, onSubmitPrompt, onBlankPromp
           {isLoading ? "Queueing..." : "Submit Prompt"}
         </button>
       </form>
+      )}
     </section>
   );
 }

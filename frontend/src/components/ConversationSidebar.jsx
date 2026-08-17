@@ -4,6 +4,7 @@ import { formatDateTime } from "../utils/format";
 function ConversationSidebar({
   conversations,
   activeConversationId,
+  canManage,
   onSelectConversation,
   onNewConversation,
   onRenameConversation,
@@ -40,9 +41,11 @@ function ConversationSidebar({
     <aside className="sidebar">
       <div className="sidebar-header">
         <h2>Conversations</h2>
-        <button type="button" className="secondary-button" onClick={onNewConversation}>
-          + New
-        </button>
+        {canManage && (
+          <button type="button" className="secondary-button" onClick={onNewConversation}>
+            + New
+          </button>
+        )}
       </div>
 
       {conversations.length === 0 ? (
@@ -92,7 +95,7 @@ function ConversationSidebar({
                 </button>
               )}
 
-              {editingId === conversation.id ? null : (
+              {editingId === conversation.id || !canManage ? null : (
                 <div className="conversation-actions">
                   <button
                     type="button"

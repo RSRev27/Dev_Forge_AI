@@ -24,9 +24,9 @@ flowchart LR
         OL["Ollama"]
     end
 
-    FE -- "REST: /api/tasks,<br/>/api/workers,<br/>/api/conversations" --> BE
-    BE -- "persists tasks, workers,<br/>conversations" --> DB
-    W -- "register / heartbeat /<br/>poll /api/worker/tasks/next" --> BE
+    FE -- "REST + JWT bearer token<br/>/api/tasks, /api/workers,<br/>/api/conversations, /api/users" --> BE
+    BE -- "persists tasks, workers,<br/>conversations, users" --> DB
+    W -- "API key: register / heartbeat /<br/>poll /api/worker/tasks/next" --> BE
     W -- "GET /api/conversations/{id}<br/>(prior turns for context)" --> BE
     W -- "chat completion" --> OL
     OL -- "model response" --> W
@@ -127,11 +127,43 @@ Docker Compose binds these ports to `127.0.0.1` by default so the local developm
 
 MySQL uses host port `3307` by default to avoid conflicts with local MySQL on `3306`. Inside Docker, the backend still connects to `mysql:3306`.
 
-Docker Compose also requires `DEVFORGE_API_KEY`. API clients should send it as:
+## Signing In
+
+The app requires a login. Before the first run, set these in `.env`:
+
+```text
+DEVFORGE_ADMIN_USERNAME=admin
+DEVFORGE_ADMIN_PASSWORD=<choose your own password>
+DEVFORGE_JWT_SECRET=<a long random value>
+```
+
+**You choose the admin password.** There is no default and none is generated for you: if
+`DEVFORGE_ADMIN_PASSWORD` is blank, no admin account is created and you will not be able to log
+in. The backend stores only a BCrypt hash, never the plaintext.
+
+On startup the backend creates that administrator if it does not already exist. Open
+`http://localhost:5173`, sign in, and use the **Users** tab to add further accounts with one of
+three roles:
+
+- `VIEWER` — read-only
+- `OPERATOR` — can also submit prompts and manage conversations
+- `ADMIN` — can also manage workers and users
+
+To change the admin password later, either change it through the Users tab or reset the
+database volume with `docker compose down -v` and start again with a new `.env` value.
+
+`DEVFORGE_JWT_SECRET` signs login tokens. If you leave it blank the backend generates a random
+key at startup, which works but logs everyone out whenever the backend restarts.
+
+`DEVFORGE_API_KEY` is now used **only** by the Python worker on `/api/worker/**`:
 
 ```text
 X-DevForge-Api-Key: <your DEVFORGE_API_KEY value>
 ```
+
+It is no longer sent to the browser. Vite inlines environment variables into the client bundle,
+so shipping it to the frontend meant anyone with devtools could read the key protecting every
+endpoint.
 
 ## Pull The Ollama Model
 
@@ -151,11 +183,19 @@ If you change `DEVFORGE_DEFAULT_MODEL` in `.env`, pull that model too.
 
 ## Useful Health Checks
 
+These need no authentication:
+
 ```powershell
 curl http://localhost:8080/actuator/health
 curl http://localhost:8001/health
-curl -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" http://localhost:8080/api/workers
-curl -H "X-DevForge-Api-Key: $env:DEVFORGE_API_KEY" http://localhost:8080/api/tasks
+```
+
+Data endpoints need a login token. Fetch one, then reuse it:
+
+```powershell
+$env:DEVFORGE_TOKEN = (curl.exe -s -X POST http://localhost:8080/api/auth/login -H "Content-Type: application/json" --data-binary "{\"username\": \"$env:DEVFORGE_ADMIN_USERNAME\", \"password\": \"$env:DEVFORGE_ADMIN_PASSWORD\"}" | ConvertFrom-Json).token
+curl.exe -H "Authorization: Bearer $env:DEVFORGE_TOKEN" http://localhost:8080/api/workers
+curl.exe -H "Authorization: Bearer $env:DEVFORGE_TOKEN" http://localhost:8080/api/tasks
 ```
 
 ## Documentation And Samples

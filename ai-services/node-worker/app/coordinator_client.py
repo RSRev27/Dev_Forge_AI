@@ -21,10 +21,13 @@ class CoordinatorClient:
         self.base_url = settings.backend_base_url.rstrip("/")
         self.headers = self._build_headers()
 
+    # All worker calls target /api/worker/**, which the backend guards with the shared API key.
+    # The equivalent /api/workers/** and /api/conversations/** routes are reserved for signed-in
+    # users and would reject the worker, which has no login.
     async def register_worker(self, request: WorkerRegistrationRequest) -> WorkerNode:
         body = await self._request_json(
             "POST",
-            "/api/workers/register",
+            "/api/worker/register",
             json=request.model_dump(),
         )
 
@@ -45,7 +48,7 @@ class CoordinatorClient:
     async def send_heartbeat(self, worker_id: str) -> WorkerNode:
         body = await self._request_json(
             "POST",
-            f"/api/workers/{worker_id}/heartbeat",
+            f"/api/worker/heartbeat/{worker_id}",
         )
 
         return WorkerNode(**body)
@@ -96,7 +99,7 @@ class CoordinatorClient:
     async def get_conversation(self, conversation_id: str) -> ConversationDetail | None:
         body = await self._request_json(
             "GET",
-            f"/api/conversations/{conversation_id}",
+            f"/api/worker/conversations/{conversation_id}",
             allow_not_found=True,
         )
 

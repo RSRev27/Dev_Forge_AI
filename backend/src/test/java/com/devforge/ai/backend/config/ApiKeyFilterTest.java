@@ -1,20 +1,21 @@
 package com.devforge.ai.backend.config;
 
-import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
-import java.io.IOException;
-
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * The filter now guards only the worker service-account path; response security headers and the
+ * actuator exemption are handled centrally by {@link SecurityConfig}.
+ */
 class ApiKeyFilterTest {
 
     @Test
     void disabledFilterAllowsRequestsWithoutHeader() throws Exception {
-        MockHttpServletRequest request = request("GET", "/api/tasks");
+        MockHttpServletRequest request = request("POST", "/api/worker/tasks/next");
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();
 
@@ -25,9 +26,9 @@ class ApiKeyFilterTest {
     }
 
     @Test
-    void validApiKeyAllowsRequestAndAddsSecurityHeaders() throws Exception {
+    void validApiKeyAllowsRequest() throws Exception {
         ApiKeyFilter filter = new ApiKeyFilter("secret-key");
-        MockHttpServletRequest request = request("GET", "/api/tasks");
+        MockHttpServletRequest request = request("POST", "/api/worker/tasks/next");
         request.addHeader(ApiKeyFilter.API_KEY_HEADER, " secret-key ");
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();
@@ -35,16 +36,13 @@ class ApiKeyFilterTest {
         filter.doFilter(request, response, chain);
 
         assertSame(request, chain.getRequest());
-        assertEquals("nosniff", response.getHeader("X-Content-Type-Options"));
-        assertEquals("DENY", response.getHeader("X-Frame-Options"));
-        assertEquals("no-referrer", response.getHeader("Referrer-Policy"));
-        assertEquals("no-store", response.getHeader("Cache-Control"));
+        assertEquals(200, response.getStatus());
     }
 
     @Test
     void invalidApiKeyRejectsRequest() throws Exception {
         ApiKeyFilter filter = new ApiKeyFilter("secret-key");
-        MockHttpServletRequest request = request("POST", "/api/tasks");
+        MockHttpServletRequest request = request("POST", "/api/worker/tasks/next");
         request.addHeader(ApiKeyFilter.API_KEY_HEADER, "wrong-key");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
@@ -57,7 +55,7 @@ class ApiKeyFilterTest {
     @Test
     void missingApiKeyRejectsRequest() throws Exception {
         ApiKeyFilter filter = new ApiKeyFilter("secret-key");
-        MockHttpServletRequest request = request("GET", "/api/tasks");
+        MockHttpServletRequest request = request("POST", "/api/worker/tasks/next");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         filter.doFilter(request, response, new MockFilterChain());
@@ -66,19 +64,14 @@ class ApiKeyFilterTest {
     }
 
     @Test
-    void actuatorAndOptionsRequestsBypassApiKey() throws ServletException, IOException {
+    void preflightRequestsBypassApiKey() throws Exception {
         ApiKeyFilter filter = new ApiKeyFilter("secret-key");
-        MockHttpServletRequest actuatorRequest = request("GET", "/actuator/health");
-        MockHttpServletResponse actuatorResponse = new MockHttpServletResponse();
-        MockFilterChain actuatorChain = new MockFilterChain();
-        MockHttpServletRequest optionsRequest = request("OPTIONS", "/api/tasks");
+        MockHttpServletRequest optionsRequest = request("OPTIONS", "/api/worker/tasks/next");
         MockHttpServletResponse optionsResponse = new MockHttpServletResponse();
         MockFilterChain optionsChain = new MockFilterChain();
 
-        filter.doFilter(actuatorRequest, actuatorResponse, actuatorChain);
         filter.doFilter(optionsRequest, optionsResponse, optionsChain);
 
-        assertSame(actuatorRequest, actuatorChain.getRequest());
         assertSame(optionsRequest, optionsChain.getRequest());
     }
 

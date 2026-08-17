@@ -1,16 +1,35 @@
 import { useEffect, useState } from "react";
-import { conversationApi, taskApi, workerNodeApi } from "./api/api";
+import {
+  ApiError,
+  authApi,
+  conversationApi,
+  taskApi,
+  userApi,
+  workerNodeApi,
+} from "./api/api";
+import {
+  canManageUsers,
+  canManageWorkers,
+  canSubmitPrompts,
+  clearSession,
+  getStoredUser,
+  storeSession,
+} from "./auth/authStorage";
+import LoginPage from "./components/LoginPage";
 import ConversationSidebar from "./components/ConversationSidebar";
 import ChatThread from "./components/ChatThread";
 import WorkerFleetPanel from "./components/WorkerFleetPanel";
+import UsersPanel from "./components/UsersPanel";
 import "./App.css";
 
 const CURRENT_CONVERSATION_KEY = "devforge.currentConversationId";
 
 function App() {
+  const [user, setUser] = useState(() => getStoredUser());
   const [workers, setWorkers] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [conversations, setConversations] = useState([]);
+  const [users, setUsers] = useState([]);
   const [activeConversationId, setActiveConversationId] = useState(() =>
     localStorage.getItem(CURRENT_CONVERSATION_KEY) || null
   );
@@ -19,27 +38,25 @@ function App() {
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
-  useEffect(() => {
-    loadDashboard();
-
-    const interval = setInterval(loadDashboard, 5000);
-
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeConversationId]);
-
-  const workerById = new Map(workers.map((worker) => [worker.id, worker]));
-  const onlineWorkerCount = workers.filter(
-    (worker) => worker.status === "ONLINE"
-  ).length;
-  const activeTaskCount = tasks.filter((task) =>
-    ["ASSIGNED", "RUNNING"].includes(task.status)
-  ).length;
-  const completedTaskCount = tasks.filter(
-    (task) => task.status === "COMPLETED"
-  ).length;
+  function signOut(notice) {
+    clearSession();
+    localStorage.removeItem(CURRENT_CONVERSATION_KEY);
+    setUser(null);
+    setWorkers([]);
+    setTasks([]);
+    setConversations([]);
+    setUsers([]);
+    setActiveConversationId(null);
+    setActiveConversationTasks([]);
+    setTab("chat");
+    setMessage(notice || "");
+  }
 
   async function loadDashboard() {
+    if (!user) {
+      return;
+    }
+
     try {
       const [workerData, taskData, conversationData] = await Promise.all([
         workerNodeApi.getAll(),
@@ -50,7 +67,16 @@ function App() {
       setWorkers(workerData);
       setTasks(taskData);
       setConversations(conversationData);
+
+      if (canManageUsers(user)) {
+        setUsers(await userApi.getAll());
+      }
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        signOut("Your session expired. Please sign in again.");
+        return;
+      }
+
       setMessage("Unable to refresh dashboard. Check that the backend is running.");
       console.error(error);
       return;
@@ -70,6 +96,40 @@ function App() {
       localStorage.removeItem(CURRENT_CONVERSATION_KEY);
       console.error(error);
     }
+  }
+
+  useEffect(() => {
+    // Both the first load and the poll run from timer callbacks rather than synchronously in
+    // the effect body, so every state update originates from the timer (the external system)
+    // instead of cascading renders during the effect itself.
+    const initialLoad = setTimeout(loadDashboard, 0);
+    const interval = setInterval(loadDashboard, 5000);
+
+    return () => {
+      clearTimeout(initialLoad);
+      clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, activeConversationId]);
+
+  const workerById = new Map(workers.map((worker) => [worker.id, worker]));
+  const onlineWorkerCount = workers.filter(
+    (worker) => worker.status === "ONLINE"
+  ).length;
+  const activeTaskCount = tasks.filter((task) =>
+    ["ASSIGNED", "RUNNING"].includes(task.status)
+  ).length;
+  const completedTaskCount = tasks.filter(
+    (task) => task.status === "COMPLETED"
+  ).length;
+
+  async function handleLogin(username, password) {
+    const session = await authApi.login(username, password);
+    const signedInUser = { username: session.username, role: session.role };
+
+    storeSession(session.token, signedInUser);
+    setUser(signedInUser);
+    setMessage("");
   }
 
   function selectConversation(conversationId) {
@@ -173,6 +233,52 @@ function App() {
     }
   }
 
+  async function createUser(newUser) {
+    try {
+      await userApi.create(newUser);
+      setMessage("User created.");
+      await loadDashboard();
+    } catch (error) {
+      setMessage("Failed to create user. Check the username and password length.");
+      console.error(error);
+    }
+  }
+
+  async function updateUserRole(username, role) {
+    try {
+      await userApi.updateRole(username, role);
+      setMessage("User role updated.");
+      await loadDashboard();
+    } catch (error) {
+      setMessage("Failed to update user role.");
+      console.error(error);
+    }
+  }
+
+  async function deleteUser(username) {
+    try {
+      await userApi.delete(username);
+      setMessage("User removed.");
+      await loadDashboard();
+    } catch (error) {
+      setMessage("Failed to remove user.");
+      console.error(error);
+    }
+  }
+
+  if (!user) {
+    return (
+      <>
+        {message && <div className="message login-message">{message}</div>}
+        <LoginPage onLogin={handleLogin} />
+      </>
+    );
+  }
+
+  const maySubmitPrompts = canSubmitPrompts(user);
+  const mayManageWorkers = canManageWorkers(user);
+  const mayManageUsers = canManageUsers(user);
+
   return (
     <div className="app">
       <header className="header">
@@ -192,18 +298,29 @@ function App() {
           </div>
         </div>
 
-        <div className="header-stats" aria-label="Dashboard summary">
-          <div>
-            <strong>{onlineWorkerCount}</strong>
-            <span>online workers</span>
+        <div className="header-side">
+          <div className="header-stats" aria-label="Dashboard summary">
+            <div>
+              <strong>{onlineWorkerCount}</strong>
+              <span>online workers</span>
+            </div>
+            <div>
+              <strong>{activeTaskCount}</strong>
+              <span>active tasks</span>
+            </div>
+            <div>
+              <strong>{completedTaskCount}</strong>
+              <span>completed</span>
+            </div>
           </div>
-          <div>
-            <strong>{activeTaskCount}</strong>
-            <span>active tasks</span>
-          </div>
-          <div>
-            <strong>{completedTaskCount}</strong>
-            <span>completed</span>
+
+          <div className="session-bar">
+            <span className="session-user">
+              {user.username} · <span className="badge">{user.role}</span>
+            </span>
+            <button type="button" className="secondary-button" onClick={() => signOut("")}>
+              Sign Out
+            </button>
           </div>
         </div>
       </header>
@@ -225,13 +342,23 @@ function App() {
         >
           Worker Fleet
         </button>
+        {mayManageUsers && (
+          <button
+            type="button"
+            className={tab === "users" ? "tab active" : "tab"}
+            onClick={() => setTab("users")}
+          >
+            Users
+          </button>
+        )}
       </nav>
 
-      {tab === "chat" ? (
+      {tab === "chat" && (
         <main className="chat-layout">
           <ConversationSidebar
             conversations={conversations}
             activeConversationId={activeConversationId}
+            canManage={maySubmitPrompts}
             onSelectConversation={selectConversation}
             onNewConversation={startNewConversation}
             onRenameConversation={renameConversation}
@@ -242,18 +369,34 @@ function App() {
             tasks={activeConversationTasks}
             workerById={workerById}
             isLoading={isLoading}
+            canSubmit={maySubmitPrompts}
             onSubmitPrompt={submitPrompt}
             onBlankPrompt={reportBlankPrompt}
           />
         </main>
-      ) : (
+      )}
+
+      {tab === "fleet" && (
         <main className="fleet-layout">
           <WorkerFleetPanel
             workers={workers}
+            canManage={mayManageWorkers}
             onRegisterWorker={registerWorker}
             onHeartbeat={sendHeartbeat}
             onDeleteWorker={deleteWorker}
             onRefresh={loadDashboard}
+          />
+        </main>
+      )}
+
+      {tab === "users" && mayManageUsers && (
+        <main className="fleet-layout">
+          <UsersPanel
+            users={users}
+            currentUsername={user.username}
+            onCreateUser={createUser}
+            onUpdateRole={updateUserRole}
+            onDeleteUser={deleteUser}
           />
         </main>
       )}

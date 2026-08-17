@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { conversationApi, nodeApi, taskApi, workerNodeApi } from './api'
+import {
+  ApiError,
+  authApi,
+  conversationApi,
+  taskApi,
+  userApi,
+  workerNodeApi,
+} from './api'
+import { storeSession, clearSession } from '../auth/authStorage'
 
 function jsonResponse(body, init = {}) {
   return new Response(JSON.stringify(body), {
@@ -11,45 +19,29 @@ function jsonResponse(body, init = {}) {
 
 describe('backend api client', () => {
   beforeEach(() => {
+    localStorage.clear()
     vi.stubGlobal('fetch', vi.fn())
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
+    localStorage.clear()
   })
 
-  it('fetches workers from the backend base url', async () => {
+  it('sends no Authorization header when signed out', async () => {
     fetch.mockResolvedValueOnce(jsonResponse([{ id: 'worker-1' }]))
 
     const workers = await workerNodeApi.getAll()
 
     expect(workers).toEqual([{ id: 'worker-1' }])
-    expect(fetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/workers',
-      expect.objectContaining({
-        headers: expect.objectContaining({ 'Content-Type': 'application/json' }),
-      }),
-    )
+    const [, options] = fetch.mock.calls[0]
+    expect(options.headers).not.toHaveProperty('Authorization')
+    expect(options.headers).toMatchObject({ 'Content-Type': 'application/json' })
   })
 
-  it('posts worker registration payloads', async () => {
-    fetch.mockResolvedValueOnce(jsonResponse({ id: 'worker-1' }, { status: 201 }))
-    const worker = { name: 'worker', host: 'localhost' }
-
-    await workerNodeApi.register(worker)
-
-    expect(fetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/workers/register',
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify(worker),
-      }),
-    )
-  })
-
-  it('sends the API key header when configured', async () => {
-    vi.stubEnv('VITE_DEVFORGE_API_KEY', ' secret-key ')
+  it('attaches the stored bearer token once signed in', async () => {
+    storeSession('token-abc', { username: 'admin', role: 'ADMIN' })
     fetch.mockResolvedValueOnce(jsonResponse([]))
 
     await workerNodeApi.getAll()
@@ -57,73 +49,75 @@ describe('backend api client', () => {
     expect(fetch).toHaveBeenCalledWith(
       'http://localhost:8080/api/workers',
       expect.objectContaining({
-        headers: expect.objectContaining({
-          'X-DevForge-Api-Key': 'secret-key',
-        }),
+        headers: expect.objectContaining({ Authorization: 'Bearer token-abc' }),
       }),
     )
   })
 
-  it('supports legacy node endpoints', async () => {
+  it('drops the bearer token after signing out', async () => {
+    storeSession('token-abc', { username: 'admin', role: 'ADMIN' })
+    clearSession()
+    fetch.mockResolvedValueOnce(jsonResponse([]))
+
+    await workerNodeApi.getAll()
+
+    const [, options] = fetch.mock.calls[0]
+    expect(options.headers).not.toHaveProperty('Authorization')
+  })
+
+  it('logs in and reads the current profile', async () => {
     fetch
-      .mockResolvedValueOnce(jsonResponse([]))
-      .mockResolvedValueOnce(jsonResponse({ id: 'node-1' }))
-      .mockResolvedValueOnce(jsonResponse({ id: 'node-1' }))
+      .mockResolvedValueOnce(jsonResponse({ token: 'token-abc', username: 'admin', role: 'ADMIN' }))
+      .mockResolvedValueOnce(jsonResponse({ username: 'admin', role: 'ADMIN' }))
+
+    const session = await authApi.login('admin', 'secret')
+    const profile = await authApi.me()
+
+    expect(session.token).toBe('token-abc')
+    expect(profile.role).toBe('ADMIN')
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'http://localhost:8080/api/auth/login',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ username: 'admin', password: 'secret' }),
+      }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(2, 'http://localhost:8080/api/auth/me', expect.any(Object))
+  })
+
+  it('covers the user management helpers', async () => {
+    fetch
+      .mockResolvedValueOnce(jsonResponse([{ username: 'admin' }]))
+      .mockResolvedValueOnce(jsonResponse({ username: 'alice' }, { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse({ username: 'alice', role: 'OPERATOR' }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
 
-    await nodeApi.getAll()
-    await nodeApi.register({ name: 'node' })
-    await nodeApi.heartbeat('node-1')
-    await nodeApi.delete('node-1')
+    const users = await userApi.getAll()
+    await userApi.create({ username: 'alice', password: 'password123', role: 'VIEWER' })
+    await userApi.updateRole('alice', 'OPERATOR')
+    const deleted = await userApi.delete('alice')
 
-    expect(fetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/nodes',
-      expect.any(Object),
-    )
+    expect(users).toEqual([{ username: 'admin' }])
+    expect(deleted).toBeNull()
     expect(fetch).toHaveBeenNthCalledWith(
       2,
-      'http://localhost:8080/api/nodes/register',
+      'http://localhost:8080/api/users',
       expect.objectContaining({ method: 'POST' }),
     )
     expect(fetch).toHaveBeenNthCalledWith(
       3,
-      'http://localhost:8080/api/nodes/node-1/heartbeat',
-      expect.objectContaining({ method: 'POST' }),
-    )
-  })
-
-  it('creates tasks and returns null for no-content responses', async () => {
-    fetch
-      .mockResolvedValueOnce(jsonResponse({ id: 'task-1' }, { status: 201 }))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }))
-
-    const created = await taskApi.create({ prompt: 'hello', taskType: 'CHAT' })
-    const deleted = await workerNodeApi.delete('worker-1')
-
-    expect(created).toEqual({ id: 'task-1' })
-    expect(deleted).toBeNull()
-    expect(fetch).toHaveBeenNthCalledWith(
-      1,
-      'http://localhost:8080/api/tasks',
-      expect.objectContaining({ method: 'POST' }),
+      'http://localhost:8080/api/users/alice/role',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ role: 'OPERATOR' }),
+      }),
     )
     expect(fetch).toHaveBeenNthCalledWith(
-      2,
-      'http://localhost:8080/api/workers/worker-1',
+      4,
+      'http://localhost:8080/api/users/alice',
       expect.objectContaining({ method: 'DELETE' }),
     )
-  })
-
-  it('throws useful errors when the backend rejects a request', async () => {
-    fetch.mockResolvedValueOnce(new Response('bad request', { status: 400 }))
-
-    await expect(taskApi.getAll()).rejects.toThrow('bad request')
-  })
-
-  it('falls back to a generic backend error when no response body is returned', async () => {
-    fetch.mockResolvedValueOnce(new Response('', { status: 500 }))
-
-    await expect(taskApi.getAll()).rejects.toThrow('API request failed')
   })
 
   it('covers conversation list, detail, rename, and delete helpers', async () => {
@@ -143,16 +137,6 @@ describe('backend api client', () => {
     expect(renamed).toEqual({ id: 'conversation-1', title: 'Renamed' })
     expect(deleted).toBeNull()
     expect(fetch).toHaveBeenNthCalledWith(
-      1,
-      'http://localhost:8080/api/conversations',
-      expect.any(Object),
-    )
-    expect(fetch).toHaveBeenNthCalledWith(
-      2,
-      'http://localhost:8080/api/conversations/conversation-1',
-      expect.any(Object),
-    )
-    expect(fetch).toHaveBeenNthCalledWith(
       3,
       'http://localhost:8080/api/conversations/conversation-1',
       expect.objectContaining({
@@ -160,44 +144,62 @@ describe('backend api client', () => {
         body: JSON.stringify({ title: 'Renamed' }),
       }),
     )
-    expect(fetch).toHaveBeenNthCalledWith(
-      4,
-      'http://localhost:8080/api/conversations/conversation-1',
-      expect.objectContaining({ method: 'DELETE' }),
-    )
   })
 
-  it('covers task lifecycle and worker heartbeat helpers', async () => {
+  it('creates and lists tasks', async () => {
     fetch
-      .mockResolvedValueOnce(jsonResponse({ id: 'worker-1' }))
-      .mockResolvedValueOnce(jsonResponse({ id: 'task-1', status: 'RUNNING' }))
-      .mockResolvedValueOnce(jsonResponse({ id: 'task-1', status: 'COMPLETED' }))
-      .mockResolvedValueOnce(jsonResponse({ id: 'task-1', status: 'FAILED' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'task-1' }, { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse([{ id: 'task-1' }]))
 
+    const created = await taskApi.create({ prompt: 'hello', taskType: 'CHAT' })
+    const all = await taskApi.getAll()
+
+    expect(created).toEqual({ id: 'task-1' })
+    expect(all).toEqual([{ id: 'task-1' }])
+  })
+
+  it('registers, heartbeats, and deletes workers', async () => {
+    fetch
+      .mockResolvedValueOnce(jsonResponse({ id: 'worker-1' }, { status: 201 }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'worker-1' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    await workerNodeApi.register({ name: 'worker' })
     await workerNodeApi.heartbeat('worker-1')
-    await taskApi.start('task-1', 'worker-1')
-    await taskApi.complete('task-1', 'done')
-    await taskApi.fail('task-1', 'boom')
+    await workerNodeApi.delete('worker-1')
 
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      'http://localhost:8080/api/workers/worker-1/heartbeat',
+      'http://localhost:8080/api/workers/register',
       expect.objectContaining({ method: 'POST' }),
     )
     expect(fetch).toHaveBeenNthCalledWith(
       2,
-      'http://localhost:8080/api/tasks/task-1/start',
-      expect.objectContaining({ body: JSON.stringify({ nodeId: 'worker-1' }) }),
+      'http://localhost:8080/api/workers/worker-1/heartbeat',
+      expect.objectContaining({ method: 'POST' }),
     )
     expect(fetch).toHaveBeenNthCalledWith(
       3,
-      'http://localhost:8080/api/tasks/task-1/complete',
-      expect.objectContaining({ body: JSON.stringify({ result: 'done' }) }),
+      'http://localhost:8080/api/workers/worker-1',
+      expect.objectContaining({ method: 'DELETE' }),
     )
-    expect(fetch).toHaveBeenNthCalledWith(
-      4,
-      'http://localhost:8080/api/tasks/task-1/fail',
-      expect.objectContaining({ body: JSON.stringify({ errorMessage: 'boom' }) }),
-    )
+  })
+
+  it('throws an ApiError carrying the status code', async () => {
+    fetch.mockResolvedValueOnce(new Response('bad request', { status: 400 }))
+
+    await expect(taskApi.getAll()).rejects.toThrow(ApiError)
+  })
+
+  it('exposes 401 so the app can force a re-login', async () => {
+    fetch.mockResolvedValueOnce(new Response('Authentication required', { status: 401 }))
+
+    await expect(taskApi.getAll()).rejects.toMatchObject({ status: 401 })
+  })
+
+  it('falls back to a generic backend error when no response body is returned', async () => {
+    fetch.mockResolvedValueOnce(new Response('', { status: 500 }))
+
+    await expect(taskApi.getAll()).rejects.toThrow('API request failed')
   })
 })

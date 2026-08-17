@@ -4,32 +4,35 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
-@Component
+/**
+ * Authenticates the Python worker as a service account on {@code /api/worker/**}.
+ *
+ * <p>Deliberately not a {@code @Component}: any {@code Filter} bean is auto-registered by Spring
+ * Boot against every request, which would run this outside the security filter chains. It is
+ * instead constructed and attached to the worker chain in {@link SecurityConfig}.
+ *
+ * <p>Human-facing endpoints authenticate with a JWT instead, so this shared key no longer needs
+ * to be handed to the browser.
+ */
 public class ApiKeyFilter extends OncePerRequestFilter {
 
     public static final String API_KEY_HEADER = "X-DevForge-Api-Key";
 
     private final String apiKey;
 
-    public ApiKeyFilter(
-            @Value("${devforge.security.api-key:}") String apiKey
-    ) {
+    public ApiKeyFilter(String apiKey) {
         this.apiKey = apiKey == null ? "" : apiKey.trim();
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return apiKey.isBlank()
-                || "OPTIONS".equalsIgnoreCase(request.getMethod())
-                || request.getRequestURI().startsWith("/actuator");
+        return apiKey.isBlank() || "OPTIONS".equalsIgnoreCase(request.getMethod());
     }
 
     @Override
@@ -38,8 +41,6 @@ public class ApiKeyFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
-        addSecurityHeaders(response);
-
         if (!apiKeyMatches(request.getHeader(API_KEY_HEADER))) {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             response.setContentType("application/json");
@@ -48,13 +49,6 @@ public class ApiKeyFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
-    }
-
-    private void addSecurityHeaders(HttpServletResponse response) {
-        response.setHeader("X-Content-Type-Options", "nosniff");
-        response.setHeader("X-Frame-Options", "DENY");
-        response.setHeader("Referrer-Policy", "no-referrer");
-        response.setHeader("Cache-Control", "no-store");
     }
 
     private boolean apiKeyMatches(String providedApiKey) {

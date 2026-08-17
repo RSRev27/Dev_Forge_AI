@@ -72,7 +72,7 @@ def test_register_worker_posts_expected_payload(monkeypatch) -> None:
             "maxConcurrentTasks": 1,
             "status": "ONLINE",
         },
-        request=httpx.Request("POST", "http://backend/api/workers/register"),
+        request=httpx.Request("POST", "http://backend/api/worker/register"),
     )
     calls = install_fake_async_client(monkeypatch, response)
     client = CoordinatorClient(backend_settings())
@@ -94,7 +94,7 @@ def test_register_worker_posts_expected_payload(monkeypatch) -> None:
 
     assert worker.id == "worker-1"
     assert calls[0]["method"] == "POST"
-    assert calls[0]["url"] == "http://backend/api/workers/register"
+    assert calls[0]["url"] == "http://backend/api/worker/register"
     assert calls[0]["json"]["supportedModels"] == ["llama3.2"]
     assert calls[0]["headers"] == {}
 
@@ -145,7 +145,7 @@ def test_send_heartbeat_maps_worker_response(monkeypatch) -> None:
             "maxConcurrentTasks": 1,
             "status": "ONLINE",
         },
-        request=httpx.Request("POST", "http://backend/api/workers/worker-1/heartbeat"),
+        request=httpx.Request("POST", "http://backend/api/worker/heartbeat/worker-1"),
     )
     calls = install_fake_async_client(monkeypatch, response)
     client = CoordinatorClient(backend_settings())
@@ -153,7 +153,7 @@ def test_send_heartbeat_maps_worker_response(monkeypatch) -> None:
     worker = asyncio.run(client.send_heartbeat("worker-1"))
 
     assert worker.id == "worker-1"
-    assert calls[0]["url"].endswith("/api/workers/worker-1/heartbeat")
+    assert calls[0]["url"].endswith("/api/worker/heartbeat/worker-1")
 
 
 def test_next_task_maps_task_body(monkeypatch) -> None:
@@ -193,7 +193,7 @@ def test_register_legacy_node_maps_to_machine_node(monkeypatch) -> None:
             "maxConcurrentTasks": 1,
             "status": "ONLINE",
         },
-        request=httpx.Request("POST", "http://backend/api/workers/register"),
+        request=httpx.Request("POST", "http://backend/api/worker/register"),
     )
     calls = install_fake_async_client(monkeypatch, response)
     settings = backend_settings()
@@ -303,7 +303,7 @@ def test_get_conversation_maps_conversation_detail(monkeypatch) -> None:
                 }
             ],
         },
-        request=httpx.Request("GET", "http://backend/api/conversations/conversation-1"),
+        request=httpx.Request("GET", "http://backend/api/worker/conversations/conversation-1"),
     )
     calls = install_fake_async_client(monkeypatch, response)
     client = CoordinatorClient(backend_settings())
@@ -312,14 +312,14 @@ def test_get_conversation_maps_conversation_detail(monkeypatch) -> None:
 
     assert conversation.id == "conversation-1"
     assert conversation.tasks[0].result == "hi there"
-    assert calls[0]["url"].endswith("/api/conversations/conversation-1")
+    assert calls[0]["url"].endswith("/api/worker/conversations/conversation-1")
 
 
 def test_get_conversation_returns_none_when_not_found(monkeypatch) -> None:
     response = httpx.Response(
         404,
         text="not found",
-        request=httpx.Request("GET", "http://backend/api/conversations/missing"),
+        request=httpx.Request("GET", "http://backend/api/worker/conversations/missing"),
     )
     install_fake_async_client(monkeypatch, response)
     client = CoordinatorClient(backend_settings())
@@ -333,7 +333,7 @@ def test_get_conversation_raises_on_server_error(monkeypatch) -> None:
     response = httpx.Response(
         500,
         text="backend error",
-        request=httpx.Request("GET", "http://backend/api/conversations/conversation-1"),
+        request=httpx.Request("GET", "http://backend/api/worker/conversations/conversation-1"),
     )
     install_fake_async_client(monkeypatch, response)
     client = CoordinatorClient(backend_settings())

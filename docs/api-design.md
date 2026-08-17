@@ -6,11 +6,59 @@ Base backend URL for local development:
 http://localhost:8080
 ```
 
-When `DEVFORGE_API_KEY` is configured, include this header:
+## Authentication
+
+There are two mechanisms, split by caller.
+
+**Human users** log in and send a JWT on every request:
+
+```text
+Authorization: Bearer <token from /api/auth/login>
+```
+
+**The Python worker** is a service account and continues to use the shared key, which is
+accepted only on `/api/worker/**`:
 
 ```text
 X-DevForge-Api-Key: <your DEVFORGE_API_KEY value>
 ```
+
+Log in to obtain a token:
+
+```powershell
+curl.exe -X POST http://localhost:8080/api/auth/login -H "Content-Type: application/json" --data-binary "{\"username\": \"admin\", \"password\": \"<your admin password>\"}"
+```
+
+Read the signed-in profile:
+
+```powershell
+curl.exe -H "Authorization: Bearer $env:DEVFORGE_TOKEN" http://localhost:8080/api/auth/me
+```
+
+### Role Matrix
+
+| Endpoint | Minimum role |
+|---|---|
+| `POST /api/auth/login`, `GET /api/health` | none (public) |
+| All `GET` endpoints (tasks, workers, conversations) | `VIEWER` |
+| `POST /api/tasks`, `PATCH`/`DELETE /api/conversations/**` | `OPERATOR` |
+| `POST`/`DELETE /api/workers/**` and `/api/nodes/**` | `ADMIN` |
+| `/api/users/**` | `ADMIN` |
+
+A request with no token returns `401`; a valid token whose role is insufficient returns `403`.
+
+### User Management (ADMIN only)
+
+```powershell
+curl.exe -H "Authorization: Bearer $env:DEVFORGE_TOKEN" http://localhost:8080/api/users
+curl.exe -X POST http://localhost:8080/api/users -H "Content-Type: application/json" -H "Authorization: Bearer $env:DEVFORGE_TOKEN" --data-binary "{\"username\": \"alice\", \"password\": \"at-least-8-chars\", \"role\": \"OPERATOR\"}"
+curl.exe -X PATCH http://localhost:8080/api/users/alice/role -H "Content-Type: application/json" -H "Authorization: Bearer $env:DEVFORGE_TOKEN" --data-binary "{\"role\": \"VIEWER\"}"
+curl.exe -X DELETE -H "Authorization: Bearer $env:DEVFORGE_TOKEN" http://localhost:8080/api/users/alice
+```
+
+Deleting or demoting the last remaining `ADMIN` returns `409` rather than locking you out.
+
+Every example below assumes the `Authorization` header is present.
 
 ## Worker Endpoints
 

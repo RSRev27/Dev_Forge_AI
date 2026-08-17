@@ -1,6 +1,8 @@
 package com.devforge.ai.backend.repository;
 
 import com.devforge.ai.backend.model.AiTask;
+import com.devforge.ai.backend.model.AppUser;
+import com.devforge.ai.backend.model.UserRole;
 import com.devforge.ai.backend.model.WorkerNode;
 import org.junit.jupiter.api.Test;
 
@@ -9,6 +11,7 @@ import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -39,6 +42,20 @@ class RepositoryErrorHandlingTest {
     }
 
     @Test
+    void userRepositoryWrapsSqlExceptions() throws Exception {
+        DatabaseClient databaseClient = failingDatabaseClient();
+        UserDatabaseRepository repository = new UserDatabaseRepository(databaseClient);
+        AppUser user = new AppUser("alice", "hash", UserRole.VIEWER);
+
+        assertTrue(repository.isEnabled());
+        assertThrows(IllegalStateException.class, () -> repository.findByUsername("alice"));
+        assertThrows(IllegalStateException.class, repository::findAll);
+        assertThrows(IllegalStateException.class, () -> repository.create(user));
+        assertThrows(IllegalStateException.class, () -> repository.updateRole("alice", UserRole.ADMIN));
+        assertThrows(IllegalStateException.class, () -> repository.deleteByUsername("alice"));
+    }
+
+    @Test
     void conversationRepositoryWrapsSqlExceptions() throws Exception {
         DatabaseClient databaseClient = failingDatabaseClient();
         ConversationDatabaseRepository repository = new ConversationDatabaseRepository(databaseClient);
@@ -54,6 +71,8 @@ class RepositoryErrorHandlingTest {
     private DatabaseClient failingDatabaseClient() throws SQLException {
         Connection connection = mock(Connection.class);
         when(connection.prepareStatement(anyString())).thenThrow(new SQLException("database failed"));
+        // UserDatabaseRepository.create() asks for generated keys, which is a different overload.
+        when(connection.prepareStatement(anyString(), anyInt())).thenThrow(new SQLException("database failed"));
 
         DatabaseClient databaseClient = mock(DatabaseClient.class);
         when(databaseClient.isEnabled()).thenReturn(true);

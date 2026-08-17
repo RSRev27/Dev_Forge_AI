@@ -29,7 +29,8 @@ DROP TABLE IF EXISTS `app_users`;
 CREATE TABLE `app_users` (
   `user_id` bigint NOT NULL AUTO_INCREMENT,
   `username` varchar(100) NOT NULL,
-  `password_hash` varbinary(255) NOT NULL,
+  -- BCrypt produces a 60-character ASCII hash, so this is text rather than binary.
+  `password_hash` varchar(255) NOT NULL,
   `role` enum('ADMIN','OPERATOR','VIEWER') NOT NULL DEFAULT 'VIEWER',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`user_id`),

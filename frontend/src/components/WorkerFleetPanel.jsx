@@ -28,7 +28,14 @@ function getWorkerModels(worker) {
   return worker.supportedModels.join(", ");
 }
 
-function WorkerFleetPanel({ workers, onRegisterWorker, onHeartbeat, onDeleteWorker, onRefresh }) {
+function WorkerFleetPanel({
+  workers,
+  canManage,
+  onRegisterWorker,
+  onHeartbeat,
+  onDeleteWorker,
+  onRefresh,
+}) {
   const [workerForm, setWorkerForm] = useState(defaultWorkerForm);
 
   async function handleRegister(event) {
@@ -49,6 +56,7 @@ function WorkerFleetPanel({ workers, onRegisterWorker, onHeartbeat, onDeleteWork
 
   return (
     <div className="fleet-panel">
+      {canManage && (
       <section className="card">
         <div className="section-heading">
           <div>
@@ -156,6 +164,7 @@ function WorkerFleetPanel({ workers, onRegisterWorker, onHeartbeat, onDeleteWork
           <button type="submit">Register Worker</button>
         </form>
       </section>
+      )}
 
       <section className="card wide">
         <div className="section-heading">
@@ -217,22 +226,24 @@ function WorkerFleetPanel({ workers, onRegisterWorker, onHeartbeat, onDeleteWork
                   <strong>{formatDateTime(worker.lastHeartbeat)}</strong>
                 </div>
 
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => onHeartbeat(worker.id)}
-                  >
-                    Heartbeat
-                  </button>
-                  <button
-                    type="button"
-                    className="danger-button"
-                    onClick={() => onDeleteWorker(worker.id)}
-                  >
-                    Remove
-                  </button>
-                </div>
+                {canManage && (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => onHeartbeat(worker.id)}
+                    >
+                      Heartbeat
+                    </button>
+                    <button
+                      type="button"
+                      className="danger-button"
+                      onClick={() => onDeleteWorker(worker.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
               </article>
             ))}
           </div>
